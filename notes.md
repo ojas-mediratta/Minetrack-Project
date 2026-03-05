@@ -1,0 +1,1 @@
+The first frame of each video seems to be a frame from a previous sequence, so we may need to double check frame -> transform alignment
