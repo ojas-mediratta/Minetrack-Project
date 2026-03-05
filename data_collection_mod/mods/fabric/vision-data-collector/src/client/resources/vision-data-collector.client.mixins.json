@@ -1,0 +1,11 @@
+{
+	"required": true,
+	"package": "com.shadexr.visiondatacollector.mixin.client",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"MixinGameRenderer"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}
