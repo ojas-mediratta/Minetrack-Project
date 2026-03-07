@@ -52,8 +52,10 @@ public class AsyncVideoWriter {
                     "-qp", "0",                   // Quality: 0 = Mathematically Lossless
                     new File(outputDirectory, outputName + ".mp4").getAbsolutePath()
             };
-
-            ffmpegProcess = new ProcessBuilder(cmd).start();
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
+            ffmpegProcess = pb.start();
             ffmpegInput = ffmpegProcess.getOutputStream();
             outputChannel = Channels.newChannel(ffmpegInput);
             isRecording = true;
