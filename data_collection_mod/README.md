@@ -7,7 +7,7 @@ Tools for Minecraft Neural Network Interaction. **DISCLAIMER: Mod is built for 1
 * Install FFmpeg:
     - For MacOS: do `brew install ffmpeg` -- Homebrew installation guide [here](https://brew.sh/)
     - For Linux: do `sudo apt install ffmpeg`
-    - For Windows: download directly from [official FFmpeg website](https://ffmpeg.org/download.html)
+    - For Windows: download directly from [official FFmpeg website](https://ffmpeg.org/download.html) or use winget
 
 ## Setup Instructions
 1. Open IntelliJ Idea app and select open folder path as `minetrack/mods/fabric/vision-data-collector`
