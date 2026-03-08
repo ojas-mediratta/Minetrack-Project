@@ -11,11 +11,11 @@ def extract_videos(runs_dir, output_dir):
         print(f"Extracting {vid_path}...")
         # get the base name of the video to create a unique folder for its frames
         base_name = os.path.splitext(os.path.basename(vid_path))[0]
-        video_output_dir = os.path.join(output_dir, base_name)
+        video_output_dir = os.path.join(output_dir, vid_path.split("/")[-2])
         os.makedirs(video_output_dir, exist_ok=True)
         # We tell FFmpeg to output PNGs into the folder
         # %07d formats the number with leading zeros (e.g., image_0000001.png)
-        output_pattern = os.path.join(video_output_dir, f"frame_%07d.png")
+        output_pattern = os.path.join(video_output_dir, base_name + f"_frame_%07d.png")
         
         # FFmpeg command to rip frames at max speed
         cmd = [
@@ -33,4 +33,4 @@ def extract_videos(runs_dir, output_dir):
     print(f"Extraction complete! {num_decoded_frames} images saved to {output_dir}")
 
 if __name__ == "__main__":
-    extract_videos("../../data/nether/", "../../data/nether_frames/")
+    extract_videos("../../data/nether/", "../../data/nether/")
