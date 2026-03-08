@@ -101,7 +101,7 @@ def train_autoencoder(model, train_dataloader, val_dataloader, num_epochs=50, sa
 if __name__ == "__main__":
     # Assuming dataset and dataloader are already initialized from the previous step...
     # dataset = MinecraftFrameDataset(runs_directory="../data/nether/"
-    dataset = ExtractedFramesDataset(extracted_dir="../data/nether_frames/")
+    dataset = ExtractedFramesDataset(extracted_dir="../data/nether/")
     total_size = len(dataset)
     val_size = int(0.10 * total_size)
     train_size = total_size - val_size

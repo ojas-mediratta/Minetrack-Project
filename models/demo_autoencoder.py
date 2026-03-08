@@ -9,14 +9,17 @@ import cv2
 
 def demo_autoencoder():
     # --- 1. Prepare the Dataset and DataLoader ---
-    dataset = ExtractedFramesDataset(extracted_dir="../data/nether_frames/")
+    dataset = ExtractedFramesDataset(extracted_dir="../data/nether/")
     dataloader = DataLoader(dataset, batch_size=16, shuffle=True, num_workers=4, pin_memory=True)
     
     # --- 2. Initialize the Autoencoder Model ---
     autoencoder = SimpleAutoencoder(latent_dim=1024)
     
     # load checkpoint
-    checkpoint_path = "checkpoints/autoencoder_epoch_16.pth"
+    checkpoint_dir = "./checkpoints"
+    max_epoch = max([int(f.split("_")[-1].split(".")[0]) for f in os.listdir(checkpoint_dir) if f.startswith("autoencoder_epoch_")], default=0)
+    checkpoint_path = os.path.join(checkpoint_dir, f"autoencoder_epoch_{max_epoch}.pth")
+    print(f"using checkpoint: {checkpoint_path}")
     if os.path.exists(checkpoint_path):
         autoencoder.load_state_dict(torch.load(checkpoint_path))
         print(f"Loaded checkpoint from {checkpoint_path}")
