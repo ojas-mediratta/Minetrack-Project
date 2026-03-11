@@ -47,10 +47,9 @@ public class AsyncVideoWriter {
                     "-framerate", "60",           // Metadata framerate (doesn't affect encoding speed)
                     "-i", "pipe:0",               // Read from Standard Input (Java Process OutputStream)
                     "-fps_mode", "passthrough",   // CRITICAL: Do not drop/dup frames. 1 Input byte block = 1 Output Frame.
-                    "-c:v", "libx264rgb",         // Use RGB mode x264 (prevents color-shift to YUV)
-                    "-preset", "ultrafast",       // CPU Optimization: Trade file size for speed (prevent lag)
+                    "-c:v", "png",                // Direct PNG write seems to be more efficient than X264RGB
                     "-qp", "0",                   // Quality: 0 = Mathematically Lossless
-                    new File(outputDirectory, outputName + ".mp4").getAbsolutePath()
+                    new File(outputDirectory, outputName + "_frame_%07d.png").getAbsolutePath()
             };
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);

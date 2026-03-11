@@ -61,7 +61,7 @@ public class PoseLogger {
         try {
             // Manually construct JSON string for speed
             String jsonLine = String.format(
-                    "{\"frame\": %d, \"x\": %.6f, \"y\": %.6f, \"z\": %.6f, \"pitch\": %.4f, \"yaw\": %.4f, \"fov\": %.4f, \"biome\": %s, \"raining\": %b, \"daytime\": %d, \"mobs\": %d}",
+                    "{\"frame\": %d, \"x\": %.6f, \"y\": %.6f, \"z\": %.6f, \"pitch\": %.4f, \"yaw\": %.4f, \"fov\": %.4f, \"biome\": \"%s\", \"raining\": %b, \"daytime\": %d, \"mobs\": %d}",
                     frameIndex, x, y, z, pitch, yaw, fov, biome, isRaining,  dayTime, mobsPresent
             );
 

@@ -29,7 +29,7 @@ public class RecordingManager {
 
     // state variables
     private boolean isRecording = false;
-    private long frameCount = -1; // starts at -1 to account for double buffering
+    private long frameCount = 0; // outputs are 1-indexed but use double buffering
     private PoseData pendingPose = null;
     // Simple container for pose buffer
     record PoseData(double x, double y, double z, double pitch, double yaw, double fov, String biomeName, boolean isRaining, long dayTime, long mobsPresent) {}
@@ -78,7 +78,7 @@ public class RecordingManager {
 
             // start pose logger
             if (ModConfig.isCapturePose()) {
-                poseLogger.startCapture(new File(recordingDirectory, "transforms_" + timestamp + "_" + shortId + ".jsonl").getAbsolutePath());
+                poseLogger.startCapture(new File(recordingDirectory, "tf_001_" + timestamp + "_" + shortId + ".jsonl").getAbsolutePath());
             }
 
             // start video writers
@@ -91,7 +91,7 @@ public class RecordingManager {
 
             // set state vars
             isRecording = true;
-            frameCount = -1;
+            frameCount = 0;
         } catch (Exception e) {
             LOGGER.error("Error starting recording", e);
             stopRecording();
@@ -123,6 +123,7 @@ public class RecordingManager {
         if (ModConfig.isCaptureDepth()) {
             depthVideoWriter.stopRecording();
         }
+        pendingPose = null;
     }
 
     public void logFrame(Minecraft mc, float partialTicks, Matrix4f projectionMatrix) {
@@ -175,7 +176,7 @@ public class RecordingManager {
             }
 
             // create pose information for current frame
-            PoseData currentPose = new PoseData(position.x, position.y, position.z, yaw, pitch, fov, biomeName, isRaining, dayTime, mobsPresent);
+            PoseData currentPose = new PoseData(position.x, position.y, position.z, pitch, yaw, fov, biomeName, isRaining, dayTime, mobsPresent);
 
             // we don't want to log the first frame since the video frame will be blank (from double buffering)
             if (pendingPose != null) {
