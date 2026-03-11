@@ -245,7 +245,7 @@ def plot_elevation_profile(df: pd.DataFrame, save_path: str | Path | None = None
 
 if __name__ == "__main__":
     # --- Change this path to your JSONL file ---
-    gt_path = r"../data/nether/run_2026-03-04_19.30.27_8c4b9aa3/transforms_2026-03-04_19.30.27_8c4b9aa3.jsonl"
+    gt_path = r"~\path\to\your\ground_truth.jsonl"
 
     gt_df = load_ground_truth_jsonl(gt_path)
     gt_df = add_relative_motion_columns(gt_df)
