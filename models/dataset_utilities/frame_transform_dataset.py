@@ -13,12 +13,14 @@ class FrameTransformDataset(Dataset):
         self.samples = []
 
         self.jsonl_paths = sorted(glob.glob(os.path.join(extracted_dir, "**/tf_001_*.jsonl"), recursive=True))
-        # detect if there are fewer tf_001 JSONL files than non-tf_001 JSONL, indicating a fix script has not been run
-        if len(self.jsonl_paths) < len(glob.glob(os.path.join(extracted_dir, "**/transforms_*.jsonl"), recursive=True)):
-            raise RuntimeError(
-                f"Found {len(self.jsonl_paths)} tf_001_ JSONL files but more transforms_ JSONL files. "
-                f"Please run the fix_transforms.py script first to convert all transforms_*.jsonl files."
-            )
+        # check every transforms JSONL file to see if a corresponding tf_001 file exists
+        # if none does, error out since it means the data is not properly preprocessed by fix_transforms.py
+        for jsonl_path in glob.glob(os.path.join(extracted_dir, "**/*.jsonl"), recursive=True):
+            if os.path.basename(jsonl_path).startswith("tf_001_"):
+                continue
+            corresponding_tf_001_path = os.path.join(os.path.dirname(jsonl_path), "tf_001_" + os.path.basename(jsonl_path).replace("transforms_", ""))
+            if not os.path.exists(corresponding_tf_001_path):
+                raise ValueError(f"Expected to find corresponding tf_001 JSONL file for {jsonl_path}, but it does not exist. Please ensure all data is preprocessed by fix_transforms.py.")
         print(f"Found {len(self.jsonl_paths)} JSONL files.")
 
         for jsonl_path in self.jsonl_paths:
@@ -72,8 +74,8 @@ class FrameTransformDataset(Dataset):
             if frame_id_2 != frame_id_1 + 1:
                 continue
 
-            t1 = transforms_by_frame.get(frame_id_1 - 1)
-            t2 = transforms_by_frame.get(frame_id_2 - 1)
+            t1 = transforms_by_frame.get(frame_id_1)
+            t2 = transforms_by_frame.get(frame_id_2)
             if t1 is None or t2 is None:
                 continue
 

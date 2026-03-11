@@ -34,6 +34,17 @@ def flip_pitch_yaw_row(row: dict) -> dict:
         row["pitch"], row["yaw"] = row["yaw"], row["pitch"]
     return row
 
+def reassign_frame_number(row: dict, offset: int) -> dict:
+    """
+    Adjust the ``frame`` number in a JSON object by a specified offset.
+    This is useful for correcting frame numbering issues, such as when
+    an extraneous frame (e.g., frame -1) is present and needs to be
+    skipped to align the transforms with the correct image frames.
+    """
+    if "frame" in row:
+        row["frame"] = int(row["frame"]) + offset
+    return row
+
 
 def flip_pitch_yaw_file(jsonl_path: Path) -> Path:
     """Create a copy of ``jsonl_path`` with pitch/yaw flipped.
@@ -57,7 +68,20 @@ def flip_pitch_yaw_file(jsonl_path: Path) -> Path:
     with jsonl_path.open("r", encoding="utf-8") as src, out_path.open(
         "w", encoding="utf-8"
     ) as dst:
-        for line_num, raw_line in enumerate(src, start=1):
+        # determine if frame -1 exists in JSON, meaning we need to discard the first transform line
+        # in either case, transforms actually need to start at 1 to align with the first frame (frame_000001.png) in the dataset,
+        # but frame -1 is a bug in earlier revisions of the data collection mod that inserts a bogus image-transform pair.
+        # we simply discard the first line in the JSON if frame -1 is present and start with an index of 2,
+        # which automatically ignores the bogus frame (000001) and aligns the rest of the transforms with the correct frames.
+        first_line = src.readline()
+        if '"frame": -1' in first_line:
+            print(f"detected frame -1 in {jsonl_path}, skipping first line")
+            start_line_num = 2
+        else:
+            # reset file pointer to the beginning if frame -1 is not present, since we need to process all lines
+            src.seek(0)
+            start_line_num = 1
+        for line_num, raw_line in enumerate(src, start=start_line_num):
             line = raw_line.strip()
             if not line:
                 continue
@@ -72,6 +96,7 @@ def flip_pitch_yaw_file(jsonl_path: Path) -> Path:
                 ) from exc
 
             row = flip_pitch_yaw_row(row)
+            row = reassign_frame_number(row, offset=2 if start_line_num == 2 else 1)
             dst.write(json.dumps(row) + "\n")
 
     print(f"converted {jsonl_path} -> {out_path}")

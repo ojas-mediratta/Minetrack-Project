@@ -1,0 +1,95 @@
+import torch
+import torch.nn.functional as F
+
+class GeometryUtils:
+    @staticmethod
+    def se3_to_6d_plus_trans(matrix: torch.Tensor):
+        """
+        Converts a batch of 4x4 SE(3) matrices to 6D rotation + 3D translation.
+        Input: (Batch, 4, 4)
+        Output: (Batch, 9) -> [rot_6d (6), trans (3)]
+        """
+        batch_size = matrix.size(0)
+        # Extract rotation (top-left 3x3)
+        rotation_matrix = matrix[:, :3, :3]
+        # Extract translation (top-right 3x1)
+        translation = matrix[:, :3, 3]
+        
+        # 6D rotation is just the first two columns of the rotation matrix
+        # (Batch, 3, 2) -> flatten to (Batch, 6)
+        rot_6d = rotation_matrix[:, :, :2].reshape(batch_size, 6)
+        
+        return torch.cat([rot_6d, translation], dim=-1)
+
+    @staticmethod
+    def representation_to_se3(regressed_vec: torch.Tensor):
+        """
+        Converts the network's 9D output back to a batch of 4x4 SE(3) matrices.
+        Uses Gram-Schmidt to ensure the rotation matrix is orthogonal (SO3).
+        Input: (Batch, 9)
+        Output: (Batch, 4, 4)
+        """
+        batch_size = regressed_vec.size(0)
+        rot_6d = regressed_vec[:, :6].view(-1, 3, 2)
+        trans = regressed_vec[:, 6:]
+
+        # Gram-Schmidt Orthogonalization
+        x_raw = rot_6d[:, :, 0] # (Batch, 3)
+        y_raw = rot_6d[:, :, 1] # (Batch, 3)
+
+        x = F.normalize(x_raw, dim=-1)
+        z = torch.cross(x, y_raw, dim=-1)
+        z = F.normalize(z, dim=-1)
+        y = torch.cross(z, x, dim=-1)
+
+        # Stack into (Batch, 3, 3)
+        rot_matrix = torch.stack([x, y, z], dim=-1)
+
+        # Assemble SE3 (Batch, 4, 4)
+        se3 = torch.eye(4, device=regressed_vec.device).repeat(batch_size, 1, 1)
+        se3[:, :3, :3] = rot_matrix
+        se3[:, :3, 3] = trans
+        
+        return se3
+    
+    @staticmethod
+    def geodesic_loss(R_pred, R_gt, eps=1e-7):
+        """
+        Computes the geodesic distance between two batches of rotation matrices.
+        Input: (Batch, 3, 3)
+        Output: (Batch,) scalar loss per item
+        """
+        # Compute relative rotation: R_pred * R_gt^T
+        R_rel = torch.bmm(R_pred, R_gt.transpose(1, 2))
+        
+        # Trace of a batch of 3x3 matrices
+        # (Sum of diagonal elements for each matrix in batch)
+        trace = R_rel[:, 0, 0] + R_rel[:, 1, 1] + R_rel[:, 2, 2]
+        
+        # Formula: acos((tr(R) - 1) / 2)
+        # Clamping is mandatory to avoid NaNs at 1 or -1
+        argument = (trace - 1) / 2
+        argument = torch.clamp(argument, -1 + eps, 1 - eps)
+        
+        return torch.acos(argument)
+
+    @staticmethod
+    def total_se3_loss(pred_9d, gt_9d, rot_weight=1.0, trans_weight=1.0):
+        """
+        Combines Geodesic Rotation Loss and L2 Translation Loss.
+        """
+        # 1. Convert 9D to SE3 components
+        # (Assuming you use the conversion utility from before)
+        pred_se3 = GeometryUtils.representation_to_se3(pred_9d)
+        gt_se3 = GeometryUtils.representation_to_se3(gt_9d)
+        
+        # 2. Extract Parts
+        R_pred, t_pred = pred_se3[:, :3, :3], pred_se3[:, :3, 3]
+        R_gt, t_gt = gt_se3[:, :3, :3], gt_se3[:, :3, 3]
+        
+        # 3. Calculate Individual Losses
+        loss_rot = GeometryUtils.geodesic_loss(R_pred, R_gt).mean()
+        loss_trans = F.mse_loss(t_pred, t_gt)
+        
+        # 4. Weighted Sum
+        return (rot_weight * loss_rot) + (trans_weight * loss_trans)
