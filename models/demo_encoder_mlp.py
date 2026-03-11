@@ -1,0 +1,117 @@
+import os
+import torch
+import numpy as np
+import matplotlib.pyplot as plt
+
+from encoder_mlp.encoder_mlp import EncoderMLP
+from dataset_utilities.frame_sequence_transform_dataset import FrameSequenceTransformDataset
+from torch.utils.data import DataLoader
+from geometry_utils import GeometryUtils
+
+
+def demo_encoder_mlp():
+    """Load a single run from the training data, run the trained EncoderMLP on
+    every consecutive pair of frames, compose the resulting relative poses, and
+    compare the predicted trajectory to the ground truth.
+
+    The model produces a 9-dim vector that is converted back into an SE(3)
+    matrix using :class:`GeometryUtils`.  Predicted relative transforms are
+    chained together starting from the first ground-truth pose so that the two
+    paths are aligned for easy visualization.
+    """
+
+    # --- 1. prepare the dataset ---
+    dataset = FrameSequenceTransformDataset(extracted_dir="../data/test_data_nether/")
+    loader = DataLoader(dataset, batch_size=1, shuffle=False)
+
+    # --- 2. create and load the model ---
+    model = EncoderMLP(latent_dim=1024)
+    checkpoint_dir = "./checkpoints_mlp"
+    if not os.path.isdir(checkpoint_dir):
+        raise FileNotFoundError(f"Checkpoint directory does not exist: {checkpoint_dir}")
+
+    max_epoch = max(
+        [int(f.split("_")[-1].split(".")[0])
+         for f in os.listdir(checkpoint_dir)
+         if f.startswith("encoder_mlp_epoch_")],
+        default=0,
+    )
+    checkpoint_path = os.path.join(checkpoint_dir, f"encoder_mlp_epoch_{max_epoch}.pth")
+    print(f"Using checkpoint: {checkpoint_path}")
+    if os.path.exists(checkpoint_path):
+        model.load_state_dict(torch.load(checkpoint_path, map_location="cpu"))
+        print(f"Loaded weights from {checkpoint_path}")
+    else:
+        print(f"No checkpoint found at {checkpoint_path}, exiting.")
+        return
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = model.to(device)
+    model.eval()
+
+    # --- 3. run a single sequence ---
+    seq_num = 0  # Change this index to visualize a different sequence from the dataset
+    with torch.no_grad():
+        for batch_idx, (frames_seq, transforms_seq) in enumerate(loader):
+            if batch_idx != seq_num:
+                continue
+            # frames_seq: [1, seq_len, 3, 256, 256]
+            # transforms_seq: [1, seq_len, 4, 4]
+            frames_seq = frames_seq.squeeze(0)  # [seq_len, 3, 256, 256]
+            transforms_seq = transforms_seq.squeeze(0)  # [seq_len, 4, 4]
+            seq_len = frames_seq.size(0)
+
+            # collect ground truth absolute poses
+            gt_abs = [transforms_seq[i].cpu().numpy() for i in range(seq_len)]
+
+            # predict relative transforms between adjacent frames
+            pred_rel = []
+            for i in range(seq_len - 1):
+                img1 = frames_seq[i].unsqueeze(0).to(device).float() / 255.0
+                img2 = frames_seq[i + 1].unsqueeze(0).to(device).float() / 255.0
+                out9 = model(img1, img2)  # [1,9]
+                se3 = GeometryUtils.representation_to_se3(out9)  # [1,4,4]
+                pred_rel.append(se3[0].cpu().numpy())
+
+            # print the first relative transform pair for sanity
+            if len(pred_rel) > 0:
+                print("First predicted relative transform (4x4):")
+                print(pred_rel[0])
+                print("First ground-truth relative transform (4x4):")
+                gt_rel0 = np.linalg.inv(gt_abs[0]) @ gt_abs[1] if seq_len > 1 else None
+                if gt_rel0 is not None:
+                    print(gt_rel0)
+
+            # chain predicted transforms to form an absolute trajectory
+            pred_abs = []
+            current_pred = gt_abs[0].copy()  # start from the first GT pose
+            pred_abs.append(current_pred)
+            for r in pred_rel:
+                current_pred = current_pred @ r
+                pred_abs.append(current_pred)
+
+            # extract (x,z) coordinates for plotting
+            gt_coords = np.array([p[:3, 3] for p in gt_abs])
+            pred_coords = np.array([p[:3, 3] for p in pred_abs])
+
+            # --- 4. visualize ---
+            plt.figure(figsize=(8, 8))
+            plt.plot(gt_coords[:, 0], gt_coords[:, 2], "-o", label="ground truth")
+            plt.plot(pred_coords[:, 0], pred_coords[:, 2], "-x", label="predicted")
+            plt.title("Top-down trajectory (X-Z)   batch=0")
+            plt.xlabel("World X")
+            plt.ylabel("World Z")
+            plt.axis("equal")
+            plt.legend()
+            plt.grid(alpha=0.3)
+            outpath = "encoder_mlp_demo.png"
+            plt.savefig(outpath, dpi=300, bbox_inches="tight")
+            print(f"Saved plot to {outpath}")
+            plt.show()
+
+            # only demo one sequence
+            break
+
+
+if __name__ == "__main__":
+    demo_encoder_mlp()
