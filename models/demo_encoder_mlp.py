@@ -21,7 +21,7 @@ def demo_encoder_mlp():
     """
 
     # --- 1. prepare the dataset ---
-    dataset = FrameSequenceTransformDataset(extracted_dir="../data/test_data_nether/")
+    dataset = FrameSequenceTransformDataset(extracted_dir="../data/nether/")
     loader = DataLoader(dataset, batch_size=1, shuffle=False)
 
     # --- 2. create and load the model ---
@@ -94,6 +94,12 @@ def demo_encoder_mlp():
             gt_coords = np.array([p[:3, 3] for p in gt_abs])
             pred_coords = np.array([p[:3, 3] for p in pred_abs])
 
+            # extract yaw angles for plotting
+            gt_abs = torch.tensor(np.array(gt_abs), dtype=torch.float32)
+            gt_yaws = np.array(GeometryUtils.se3_to_yaw(gt_abs) * 180 / np.pi)  # convert to degrees for easier interpretation
+            pred_abs = torch.tensor(np.array(pred_abs), dtype=torch.float32)
+            pred_yaws = np.array(GeometryUtils.se3_to_yaw(pred_abs) * 180 / np.pi)  # convert to degrees for easier interpretation
+
             # --- 4. visualize ---
             plt.figure(figsize=(8, 8))
             plt.plot(gt_coords[:, 0], gt_coords[:, 2], "-o", label="ground truth")
@@ -108,6 +114,20 @@ def demo_encoder_mlp():
             plt.savefig(outpath, dpi=300, bbox_inches="tight")
             print(f"Saved plot to {outpath}")
             plt.show()
+
+            # # for now just visualize yaw
+            # plt.figure(figsize=(10, 4))
+            # plt.plot(gt_yaws, "-o", label="ground truth")
+            # plt.plot(pred_yaws, "-x", label="predicted")
+            # plt.title("Yaw angle over time   batch=0")
+            # plt.xlabel("Frame Index")
+            # plt.ylabel("Yaw (degrees)")
+            # plt.legend()
+            # plt.grid(alpha=0.3)
+            # outpath = "encoder_mlp_demo_yaw.png"
+            # plt.savefig(outpath, dpi=300, bbox_inches="tight")
+            # print(f"Saved plot to {outpath}")
+            # plt.show()
 
             # only demo one sequence
             break
