@@ -53,6 +53,18 @@ class GeometryUtils:
         return se3
     
     @staticmethod
+    def se3_to_yaw(se3_matrix: torch.Tensor):
+        """
+        Extracts the yaw angle (rotation around Y-axis) from a batch of SE(3) matrices.
+        Input: (Batch, 4, 4)
+        Output: (Batch,) yaw angles in radians
+        """
+        R = se3_matrix[:, :3, :3]
+        # Assuming the rotation order is XYZ, we can extract yaw as follows:
+        yaw = torch.atan2(R[:, 0, 2], R[:, 0, 0]) # atan2(r13, r11)
+        return yaw
+    
+    @staticmethod
     def geodesic_loss(R_pred, R_gt, eps=1e-7):
         """
         Computes the geodesic distance between two batches of rotation matrices.
@@ -93,3 +105,16 @@ class GeometryUtils:
         
         # 4. Weighted Sum
         return (rot_weight * loss_rot) + (trans_weight * loss_trans)
+
+
+if __name__ == "__main__":
+    # test the utilities with dummy data
+    batch_size = 4
+    dummy_9d = torch.rand(batch_size, 9) * 2 - 1  # Random values in range [-1, 1]
+    se3_initial = GeometryUtils.representation_to_se3(dummy_9d)
+    recon_9d = GeometryUtils.se3_to_6d_plus_trans(se3_initial)
+    se3_final = GeometryUtils.representation_to_se3(recon_9d)
+    print("Initial 9D:", dummy_9d)
+    print("Reconstructed 9D:", recon_9d)
+    print("Initial SE3:", se3_initial)
+    print("Reconstructed SE3:", se3_final)
