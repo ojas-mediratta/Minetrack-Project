@@ -25,7 +25,7 @@ class FrameSequenceTransformDataset(Dataset):
         # each sample is a complete frame sequence from a run, represented as a list of (frame_path, transform) pairs
         for jsonl_path in self.jsonl_paths:
             run_dir = os.path.dirname(jsonl_path)
-            image_paths = sorted(glob.glob(os.path.join(run_dir, "*.png")))
+            image_paths = sorted(glob.glob(os.path.join(run_dir, "color*.png")))
 
             if len(image_paths) < 2:
                 continue
