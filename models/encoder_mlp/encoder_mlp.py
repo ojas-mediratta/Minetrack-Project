@@ -56,4 +56,9 @@ class EncoderMLP(nn.Module):
         combined_latent = torch.cat((latent1, latent2), dim=1) # [Batch, latent_dim * 2]
         relative_transform = self.mlp(combined_latent) # [Batch, 9]
 
-        return relative_transform
+        rot_raw = relative_transform[:, :6] # First 6 values for rotation
+        trans = relative_transform[:, 6:] # Last 3 values for translation
+
+        rot_activated = torch.tanh(rot_raw) # Constrain rotation outputs to [-1, 1] for stability
+
+        return torch.cat((rot_activated, trans), dim=1) # Final output: [Batch, 9]
