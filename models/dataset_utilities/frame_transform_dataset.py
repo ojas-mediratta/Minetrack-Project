@@ -9,8 +9,9 @@ from scipy.spatial.transform import Rotation as R
 from torch.utils.data import Dataset
 
 class FrameTransformDataset(Dataset):
-    def __init__(self, extracted_dir):
-        self.samples = []
+    def __init__(self, extracted_dir, max_skip=20):
+        self.runs = []
+        self.max_skip = max_skip
 
         self.jsonl_paths = sorted(glob.glob(os.path.join(extracted_dir, "**/tf_001_*.jsonl"), recursive=True))
         # check every transforms JSONL file to see if a corresponding tf_001 file exists
@@ -25,7 +26,7 @@ class FrameTransformDataset(Dataset):
 
         for jsonl_path in self.jsonl_paths:
             run_dir = os.path.dirname(jsonl_path)
-            image_paths = sorted(glob.glob(os.path.join(run_dir, "*.png")))
+            image_paths = sorted(glob.glob(os.path.join(run_dir, "color*.png")))
 
             if len(image_paths) < 2:
                 continue
@@ -35,21 +36,27 @@ class FrameTransformDataset(Dataset):
                 continue
 
             run_samples = self._build_run_samples(image_paths, transforms_by_frame)
-            self.samples.extend(run_samples)
-
-        print(f"Built {len(self.samples)} consecutive frame pairs.")
+            self.runs.append(run_samples)
 
     def __len__(self):
-        return len(self.samples)
+        return sum(len(run) for run in self.runs) - self.max_skip * len(self.runs) # we subtract max_skip from each run since we can't use the last max_skip frames of each run due to lack of future transforms for those frames
 
     def __getitem__(self, idx):
-        img_path_1, img_path_2, rel_transform = self.samples[idx]
-
-        frame_1 = self._read_rgb_tensor(img_path_1)
-        frame_2 = self._read_rgb_tensor(img_path_2)
-        transform_tensor = torch.tensor(rel_transform, dtype=torch.float32)
-
-        return frame_1, frame_2, transform_tensor
+        if idx < self.__len__():
+            cumulative = 0
+            for run in self.runs:
+                if idx < cumulative + len(run) - self.max_skip:
+                    # first image
+                    img_path1, transform1 = run[idx - cumulative]
+                    frame1 = self._read_rgb_tensor(img_path1)
+                    # second image
+                    img_path2, transform2 = run[idx - cumulative + np.random.randint(1, self.max_skip + 1)] # randomly sample the second frame from the next max_skip frames to add some variability to the training data
+                    frame2 = self._read_rgb_tensor(img_path2)
+                    # relative transform
+                    relative_transform = np.linalg.inv(transform1) @ transform2
+                    return frame1, frame2, torch.tensor(relative_transform, dtype=torch.float32)
+                cumulative += len(run) - self.max_skip
+        raise IndexError("Index out of range")
 
     def _read_rgb_tensor(self, img_path):
         img_bgr = cv2.imread(img_path)
@@ -62,30 +69,25 @@ class FrameTransformDataset(Dataset):
     def _build_run_samples(self, image_paths, transforms_by_frame):
         run_samples = []
 
-        # Images are named with 1-based frame ids (e.g., ..._frame_0000001.png),
-        # while JSONL frame ids are typically 0-based with an initial -1 row.
-        # Mapping image frame N -> JSONL frame (N - 1) aligns both streams.
         for i in range(len(image_paths) - 1):
-            frame_id_1 = self._extract_frame_id(image_paths[i])
-            frame_id_2 = self._extract_frame_id(image_paths[i + 1])
-            if frame_id_1 is None or frame_id_2 is None:
+            frame_id = self._extract_frame_id(image_paths[i])
+            if frame_id is None:
                 continue
 
-            if frame_id_2 != frame_id_1 + 1:
-                continue
-
-            t1 = transforms_by_frame.get(frame_id_1)
-            t2 = transforms_by_frame.get(frame_id_2)
-            if t1 is None or t2 is None:
-                continue
+            tf = transforms_by_frame.get(frame_id)
+            if tf is None:
+                # Allow missing transform for frame 1 since it can be degenerate from capture, but all other frames should have transforms
+                if frame_id == 1:
+                    print("skipping missing transform for frame 1 since it can be degenerate from capture")
+                    continue
+                else:
+                    raise ValueError(f"Expected to find a transform for frame {image_paths[i]} in JSONL, but it is missing. Please ensure all data is preprocessed by fix_transforms.py.")
 
             # generate transform matrix for each transform and then compute the relative transform between them
 
-            transform_1 = self._create_transform(t1["x"], t1["y"], t1["z"], t1["yaw"], t1["pitch"])
-            transform_2 = self._create_transform(t2["x"], t2["y"], t2["z"], t2["yaw"], t2["pitch"])
-            relative_transform = np.linalg.inv(transform_1) @ transform_2
+            transform = self._create_transform(tf["x"], tf["y"], tf["z"], tf["yaw"], tf["pitch"])
 
-            run_samples.append((image_paths[i], image_paths[i + 1], relative_transform))
+            run_samples.append((image_paths[i], transform))
 
         return run_samples
 

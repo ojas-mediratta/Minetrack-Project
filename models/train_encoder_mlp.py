@@ -15,15 +15,15 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, num_epochs=50, sa
 
     # 2. Setup Loss and Optimizer
     criterion = GeometryUtils.total_se3_loss # Custom loss that combines geodesic rotation loss and L2 translation loss
-    optimizer = optim.Adam(model.parameters(), lr=1e-5)
+    optimizer = optim.Adam(model.parameters(), lr=1e-4)
 
     # 3. Create a folder to hold your saved models
     os.makedirs(save_dir, exist_ok=True)
 
     # 4. The Main Loop
     model.train() # Tell PyTorch we are in training mode
-    for param in model.encoder.parameters():
-        param.requires_grad = False # Freeze encoder parameters
+    # for param in model.encoder.parameters():
+    #     param.requires_grad = False # Freeze encoder parameters
 
     for epoch in range(1, num_epochs + 1):
         running_loss = 0.0
@@ -79,14 +79,14 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, num_epochs=50, sa
 
 
 if __name__ == "__main__":    # Initialize the dataset and dataloaders
-    dataset = FrameTransformDataset(extracted_dir="../data/nether/")
+    dataset = FrameTransformDataset(extracted_dir="../data/nether/", max_skip=50)
     total_size = len(dataset)
     train_size = int(0.8 * total_size)
     val_size = total_size - train_size
     train_dataset, val_dataset = random_split(dataset, [train_size, val_size])
     
-    train_dataloader = DataLoader(train_dataset, batch_size=64, shuffle=True, num_workers=4, pin_memory=True)
-    val_dataloader = DataLoader(val_dataset, batch_size=64, shuffle=False, num_workers=4, pin_memory=True)
+    train_dataloader = DataLoader(train_dataset, batch_size=128, shuffle=True, num_workers=4, pin_memory=True)
+    val_dataloader = DataLoader(val_dataset, batch_size=128, shuffle=False, num_workers=4, pin_memory=True)
 
     # Initialize the model
     model = EncoderMLP(latent_dim=1024)
