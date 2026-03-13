@@ -54,7 +54,7 @@ class FrameTransformDataset(Dataset):
                     frame2 = self._read_rgb_tensor(img_path2)
                     # relative transform
                     relative_transform = np.linalg.inv(transform1) @ transform2
-                    return frame1, frame2, torch.tensor(relative_transform, dtype=torch.float32)
+                    return torch.stack([frame1, frame2], dim=0), torch.tensor(relative_transform, dtype=torch.float32).view(1,4,4)
                 cumulative += len(run) - self.max_skip
         raise IndexError("Index out of range")
 

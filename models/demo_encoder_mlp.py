@@ -6,7 +6,10 @@ import matplotlib.pyplot as plt
 from encoder_mlp.encoder_mlp import EncoderMLP
 from dataset_utilities.frame_sequence_transform_dataset import FrameSequenceTransformDataset
 from torch.utils.data import DataLoader
-from geometry_utils import GeometryUtils
+try:
+    from models.utils import GeometryUtils
+except ModuleNotFoundError:
+    from utils import GeometryUtils
 
 
 def demo_encoder_mlp():
@@ -21,7 +24,7 @@ def demo_encoder_mlp():
     """
 
     # --- 1. prepare the dataset ---
-    dataset = FrameSequenceTransformDataset(extracted_dir="../data/nether/")
+    dataset = FrameSequenceTransformDataset(extracted_dir="../data/rotation_only_test/")
     loader = DataLoader(dataset, batch_size=1, shuffle=False)
 
     # --- 2. create and load the model ---
@@ -71,6 +74,8 @@ def demo_encoder_mlp():
                 img2 = frames_seq[i + 1].unsqueeze(0).to(device).float() / 255.0
                 out9 = model(img1, img2)  # [1,9]
                 se3 = GeometryUtils.representation_to_se3(out9)  # [1,4,4]
+                # print(f"Predicted relative transform between frame {i} and {i+1}:")
+                # print(se3[0].cpu().numpy())
                 pred_rel.append(se3[0].cpu().numpy())
 
             # print the first relative transform pair for sanity
@@ -100,34 +105,38 @@ def demo_encoder_mlp():
             pred_abs = torch.tensor(np.array(pred_abs), dtype=torch.float32)
             pred_yaws = np.array(GeometryUtils.se3_to_yaw(pred_abs) * 180 / np.pi)  # convert to degrees for easier interpretation
 
-            # --- 4. visualize ---
-            plt.figure(figsize=(8, 8))
-            plt.plot(gt_coords[:, 0], gt_coords[:, 2], "-o", label="ground truth")
-            plt.plot(pred_coords[:, 0], pred_coords[:, 2], "-x", label="predicted")
-            plt.title("Top-down trajectory (X-Z)   batch=0")
-            plt.xlabel("World X")
-            plt.ylabel("World Z")
-            plt.axis("equal")
-            plt.legend()
-            plt.grid(alpha=0.3)
-            outpath = "encoder_mlp_demo.png"
-            plt.savefig(outpath, dpi=300, bbox_inches="tight")
-            print(f"Saved plot to {outpath}")
-            plt.show()
+            viz = "yaw" # yaw / traj
 
-            # # for now just visualize yaw
-            # plt.figure(figsize=(10, 4))
-            # plt.plot(gt_yaws, "-o", label="ground truth")
-            # plt.plot(pred_yaws, "-x", label="predicted")
-            # plt.title("Yaw angle over time   batch=0")
-            # plt.xlabel("Frame Index")
-            # plt.ylabel("Yaw (degrees)")
-            # plt.legend()
-            # plt.grid(alpha=0.3)
-            # outpath = "encoder_mlp_demo_yaw.png"
-            # plt.savefig(outpath, dpi=300, bbox_inches="tight")
-            # print(f"Saved plot to {outpath}")
-            # plt.show()
+            match viz:
+                case "traj":
+                    # --- 4. visualize ---
+                    plt.figure(figsize=(8, 8))
+                    plt.plot(gt_coords[:, 0], gt_coords[:, 2], "-o", label="ground truth")
+                    plt.plot(pred_coords[:, 0], pred_coords[:, 2], "-x", label="predicted")
+                    plt.title("Top-down trajectory (X-Z)   batch=0")
+                    plt.xlabel("World X")
+                    plt.ylabel("World Z")
+                    plt.axis("equal")
+                    plt.legend()
+                    plt.grid(alpha=0.3)
+                    outpath = "encoder_mlp_demo.png"
+                    plt.savefig(outpath, dpi=300, bbox_inches="tight")
+                    print(f"Saved plot to {outpath}")
+                    plt.show()
+                case "yaw":
+                    # for now just visualize yaw
+                    plt.figure(figsize=(10, 4))
+                    plt.plot(gt_yaws, "-o", label="ground truth")
+                    plt.plot(pred_yaws, "-x", label="predicted")
+                    plt.title("Yaw angle over time   batch=0")
+                    plt.xlabel("Frame Index")
+                    plt.ylabel("Yaw (degrees)")
+                    plt.legend()
+                    plt.grid(alpha=0.3)
+                    outpath = "encoder_mlp_demo_yaw.png"
+                    plt.savefig(outpath, dpi=300, bbox_inches="tight")
+                    print(f"Saved plot to {outpath}")
+                    plt.show()
 
             # only demo one sequence
             break

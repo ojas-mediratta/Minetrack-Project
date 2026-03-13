@@ -1,5 +1,6 @@
 import torch
 import torch.nn.functional as F
+import random
 
 class GeometryUtils:
     @staticmethod
@@ -105,6 +106,33 @@ class GeometryUtils:
         
         # 4. Weighted Sum
         return (rot_weight * loss_rot) + (trans_weight * loss_trans)
+
+
+class SequenceLengthScheduler:
+    def __init__(self, schedule_config, max_seq_length):
+        """
+        schedule_config: dict mapping epoch to sequence_length.
+                         e.g., {1: 3, 11: 4, 21: 'random'}
+        max_seq_length: The maximum length your dataset outputs.
+        """
+        # Sort the schedule by epoch just to be safe
+        self.schedule = sorted(schedule_config.items(), key=lambda x: x[0])
+        self.max_seq_length = max_seq_length
+
+    def get_length(self, epoch):
+        # Find the active configuration for the current epoch
+        current_mode = self.schedule[0][1]
+        for milestone_epoch, mode in self.schedule:
+            if epoch >= milestone_epoch:
+                current_mode = mode
+            else:
+                break
+
+        # If we are in the randomization phase, pick a length for this specific batch
+        if current_mode == 'random':
+            return random.randint(2, self.max_seq_length)
+        else:
+            return current_mode
 
 
 if __name__ == "__main__":

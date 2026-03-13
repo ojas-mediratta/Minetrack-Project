@@ -3,18 +3,23 @@ import torch.nn as nn
 import torch.optim as optim
 import os
 from encoder_mlp.encoder_mlp import EncoderMLP
+from dataset_utilities.short_seq_transform_dataset import ShortSeqTransformDataset
 from dataset_utilities.frame_transform_dataset import FrameTransformDataset
-from geometry_utils import GeometryUtils
+try:
+    from models.utils import SequenceLengthScheduler
+except ModuleNotFoundError:
+    from utils import SequenceLengthScheduler
+from sequential_loss import SequentialLoss
 from torch.utils.data import DataLoader, random_split
 
-def train_encoder_mlp(model, train_dataloader, val_dataloader, num_epochs=50, save_every=5, save_dir="checkpoints_mlp"):
+def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: SequenceLengthScheduler, num_epochs=50, save_every=5, save_dir="checkpoints_mlp"):
     # 1. Setup Device (Automatically use your GPU if available)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = model.to(device)
     print(f"Training on device: {device}")
 
     # 2. Setup Loss and Optimizer
-    criterion = GeometryUtils.total_se3_loss # Custom loss that combines geodesic rotation loss and L2 translation loss
+    criterion = SequentialLoss() # Custom loss that evaluates the cumulative trajectory error over a sequence of predicted transforms
     optimizer = optim.Adam(model.parameters(), lr=1e-4)
 
     # 3. Create a folder to hold your saved models
@@ -28,21 +33,33 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, num_epochs=50, sa
     for epoch in range(1, num_epochs + 1):
         running_loss = 0.0
         
-        for batch_idx, (img1, img2, gt_transform) in enumerate(train_dataloader):
+        for batch_idx, (frames, gt_transforms) in enumerate(train_dataloader):
+            # get scheduled sequence length for this epoch
+            seq_length = scheduler.get_length(epoch)
+            # print(f"Epoch {epoch}, Batch {batch_idx}: Using sequence length {seq_length}")
+            # DYNAMICALLY SLICE THE TENSORS
+            # We slice the sequence dimension (dim=1) down to current_seq_len
+            frames_sliced = frames[:, :seq_length]
+            # Ground truth transforms are always 1 less than the number of frames
+            gt_transforms_sliced = gt_transforms[:, :seq_length - 1]
             # Move your data to the GPU
-            img1 = img1.to(device, non_blocking=True).float() / 255.0
-            img2 = img2.to(device, non_blocking=True).float() / 255.0
-            gt_transform = gt_transform.to(device, non_blocking=True).float()
-            gt_transform = GeometryUtils.se3_to_6d_plus_trans(gt_transform) # Convert GT SE3 to 9D representation for loss calculation
+            frames = frames_sliced.to(device, non_blocking=True).float() / 255.0 # Normalize pixel values to [0, 1]
+            gt_transforms = gt_transforms_sliced.to(device, non_blocking=True).float()
 
             # Zero the parameter gradients
             optimizer.zero_grad()
 
-            # Forward pass through the model to get predicted relative transform
-            pred_transform = model(img1, img2)
+            # Forward pass through each consecutive pair of frames in the sequence
+            pred_transforms = []
+            for i in range(frames.size(1) - 1): # frames shape: [Batch, Seq_len, 3, H, W]
+                img1 = frames[:, i]   # [Batch, 3, H, W]
+                img2 = frames[:, i + 1] # [Batch, 3, H, W]
+                out9 = model(img1, img2) # [Batch, 9]
+                pred_transforms.append(out9)
+            pred_transforms = torch.stack(pred_transforms, dim=1) # [Batch, Seq_len-1, 9]
 
             # Compute loss between predicted and ground truth transforms
-            loss = criterion(pred_transform, gt_transform)
+            loss = criterion(pred_transforms, gt_transforms)
 
             # Backward pass and optimization step
             loss.backward()
@@ -66,27 +83,33 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, num_epochs=50, sa
         model.eval() # Switch to evaluation mode after training
         val_loss = 0.0
         with torch.no_grad(): # Disable gradient calculations for validation
-            for img1, img2, gt_transform in val_dataloader:
-                img1 = img1.to(device, non_blocking=True).float() / 255.0
-                img2 = img2.to(device, non_blocking=True).float() / 255.0
-                gt_transform = gt_transform.to(device, non_blocking=True).float()
-                gt_transform = GeometryUtils.se3_to_6d_plus_trans(gt_transform) # Convert GT SE3 to 9D representation for loss calculation
-                pred_transform = model(img1, img2)
-                loss = criterion(pred_transform, gt_transform)
+            for frames, gt_transforms in val_dataloader:
+                frames = frames.to(device, non_blocking=True).float() / 255.0
+                gt_transforms = gt_transforms.to(device, non_blocking=True).float()
+                pred_transforms = []
+                for i in range(frames.size(1) - 1):
+                    img1 = frames[:, i]
+                    img2 = frames[:, i + 1]
+                    out9 = model(img1, img2)
+                    pred_transforms.append(out9)
+                pred_transforms = torch.stack(pred_transforms, dim=1)
+                loss = criterion(pred_transforms, gt_transforms)
                 val_loss += loss.item()
         avg_val_loss = val_loss / len(val_dataloader)
         print(f"Validation Loss: {avg_val_loss:.4f}")
 
 
 if __name__ == "__main__":    # Initialize the dataset and dataloaders
-    dataset = FrameTransformDataset(extracted_dir="../data/nether/", max_skip=50)
+    MAX_SEQ_LENGTH = 4
+    dataset = ShortSeqTransformDataset(extracted_dir="../data/rotation_only_data/", max_skip=40, seq_length=MAX_SEQ_LENGTH)
+    # dataset = FrameTransformDataset(extracted_dir="../data/dataloader_test_data/", max_skip=1)
     total_size = len(dataset)
     train_size = int(0.8 * total_size)
     val_size = total_size - train_size
     train_dataset, val_dataset = random_split(dataset, [train_size, val_size])
     
-    train_dataloader = DataLoader(train_dataset, batch_size=128, shuffle=True, num_workers=4, pin_memory=True)
-    val_dataloader = DataLoader(val_dataset, batch_size=128, shuffle=False, num_workers=4, pin_memory=True)
+    train_dataloader = DataLoader(train_dataset, batch_size=32, shuffle=True, num_workers=4, pin_memory=True)
+    val_dataloader = DataLoader(val_dataset, batch_size=32, shuffle=False, num_workers=4, pin_memory=True)
 
     # Initialize the model
     model = EncoderMLP(latent_dim=1024)
@@ -97,6 +120,30 @@ if __name__ == "__main__":    # Initialize the dataset and dataloaders
     pretrained_dict = {k: v for k, v in autoencoder_checkpoint.items() if k in model_dict and "encoder" in k}
     model_dict.update(pretrained_dict)
     model.load_state_dict(model_dict)
+    # try getting encoder MLP checkpoint
+    # encoder_mlp_checkpoint_path = torch.load("checkpoints_mlp/encoder_mlp_epoch_100.pth", map_location="cpu")
+    # model.load_state_dict(encoder_mlp_checkpoint_path)
+    # print("Initialized model and loaded weights from checkpoint if available.")
+    # schedule_config = {
+    #     1: 2,  # Start with sequence length of 2 for the first epoch
+    #     11: 3,  # Start with sequence length of 3 for the first epoch
+    #     21: 4, # Increase to sequence length of 4 at epoch 11
+    #     31: 'random' # After epoch 20, randomly sample sequence lengths between 3 and MAX_SEQ_LENGTH for each batch
+    # }
+    # toy schedule config for testing
+    # schedule_config = {
+    #     1: 3,  # Start with sequence length of 3 for the first epoch
+    #     6: 4, # Increase to sequence length of 4 at epoch 6
+    #     11: 5,
+    #     16: 6,
+    #     21: 'random'
+    # }
+    schedule_config = {
+        1: 4,
+    }
+
+    scheduler = SequenceLengthScheduler(schedule_config, MAX_SEQ_LENGTH)
+
 
     # Train the model
-    train_encoder_mlp(model, train_dataloader, val_dataloader, num_epochs=50, save_every=5)
+    train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler, num_epochs=50, save_every=5)
