@@ -2,14 +2,14 @@ import torch
 import torch.nn as nn
 
 class EncoderMLP(nn.Module):
-    def __init__(self, latent_dim=1024):
+    def __init__(self, latent_channels=64):
         super(EncoderMLP, self).__init__()
         
-        # --- ENCODER ---
-        # Input: [Batch, 3, 256, 256]
+        # --- ENCODER (Early Fusion) ---
+        # Input: [Batch, 6, 256, 256] (Image t and Image t+1 stacked)
         self.encoder = nn.Sequential(
             # 256x256 -> 128x128
-            nn.Conv2d(3, 32, kernel_size=4, stride=2, padding=1),
+            nn.Conv2d(6, 32, kernel_size=4, stride=2, padding=1),
             nn.BatchNorm2d(32),
             nn.LeakyReLU(0.2, inplace=True),
             # 128x128 -> 64x64
@@ -29,13 +29,16 @@ class EncoderMLP(nn.Module):
             nn.BatchNorm2d(512),
             nn.LeakyReLU(0.2, inplace=True)
         )
-        
-        # Flatten the 8x8x512 tensor into a 1D vector and map to latent_dim
-        self.fc_encode = nn.Linear(512 * 8 * 8, latent_dim)
+
+        # --- SPATIAL BOTTLENECK ---
+        # 1x1 Convolutions to reduce feature depth without destroying the 8x8 grid
+        self.bottleneck_encode = nn.Conv2d(512, latent_channels, kernel_size=1)
+
+        # flatten the bottleneck output to a vector of size latent_channels * 8 * 8
 
         # MLP taking 2 vectors of size latent_dim and outputting a 9-vector of relative transform parameters (6DOF rotation + 3D translation)
         self.mlp = nn.Sequential(
-            nn.Linear(latent_dim * 2, 512),
+            nn.Linear(latent_channels * 8 * 8, 512),
             nn.ReLU(inplace=True),
             nn.Linear(512, 256),
             nn.ReLU(inplace=True),
@@ -43,18 +46,14 @@ class EncoderMLP(nn.Module):
         )
 
     def forward(self, img1, img2):
+        # 1. Stack the two images along the channel dimension
+        x = torch.cat([img1, img2], dim=1) # Shape: [Batch, 6, 256, 256]
         # Encode both images into latent vectors
-        latent1 = self.encoder(img1)
-        latent1 = latent1.view(latent1.size(0), -1) # Flatten to [Batch, 512*8*8]
-        latent1 = self.fc_encode(latent1) # Map to [Batch, latent_dim]
+        latent1 = self.encoder(x)
+        latent1 = self.bottleneck_encode(latent1)
+        latent1 = latent1.view(latent1.size(0), -1) # Flatten to [Batch, latent_channels*8*8]
 
-        latent2 = self.encoder(img2)
-        latent2 = latent2.view(latent2.size(0), -1) # Flatten to [Batch, 512*8*8]
-        latent2 = self.fc_encode(latent2) # Map to [Batch, latent_dim]
-
-        # Concatenate the two latent vectors and pass through MLP to get relative transform
-        combined_latent = torch.cat((latent1, latent2), dim=1) # [Batch, latent_dim * 2]
-        relative_transform = self.mlp(combined_latent) # [Batch, 9]
+        relative_transform = self.mlp(latent1) # [Batch, 9]
 
         rot_raw = relative_transform[:, :6] # First 6 values for rotation
         trans = relative_transform[:, 6:] # Last 3 values for translation
