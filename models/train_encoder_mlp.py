@@ -2,15 +2,15 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import os
+import math
 from encoder_mlp.encoder_mlp import EncoderMLP
 from dataset_utilities.short_seq_transform_dataset import ShortSeqTransformDataset
 from dataset_utilities.frame_transform_dataset import FrameTransformDataset
 try:
-    from models.utils import SequenceLengthScheduler
+    from models.utils import SequenceLengthScheduler, GeometryUtils
 except ModuleNotFoundError:
-    from utils import SequenceLengthScheduler
+    from utils import SequenceLengthScheduler, GeometryUtils
 from sequential_loss import SequentialLoss
-from utils import GeometryUtils
 from torch.utils.data import DataLoader, random_split
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
@@ -28,6 +28,14 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
 
     # 3. Create a folder to hold your saved models
     os.makedirs(save_dir, exist_ok=True)
+
+    # Minimal metrics logging (one line per epoch)
+    metrics_dir = "metrics"
+    metrics_path = os.path.join(metrics_dir, "encoder_mlp_val_metrics.txt")
+    os.makedirs(metrics_dir, exist_ok=True)
+    if not os.path.exists(metrics_path):
+        with open(metrics_path, "w", encoding="utf-8") as f:
+            f.write("epoch\tval_loss\trot_err_deg\ttrans_err\n")
 
     # 4. The Main Loop
     model.train() # Tell PyTorch we are in training mode
@@ -99,6 +107,8 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
 
         model.eval() # Switch to evaluation mode after training
         val_loss = 0.0
+        val_rot_error_deg = 0.0
+        val_trans_error = 0.0
         with torch.no_grad(): # Disable gradient calculations for validation
             for frames, gt_transforms in val_dataloader:
                 frames = frames.to(device, non_blocking=True).float() / 255.0
@@ -113,11 +123,41 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
                     out9 = model(img1, img2) # [Batch, 9]
                     pred_transforms.append(out9)
                 pred_transforms = torch.stack(pred_transforms, dim=1) # [Batch, Seq_len-1, 9]
-                loss = criterion(pred_transforms, gt_transforms, rot_weight, trans_weight)
+                loss = criterion(pred_transforms, gt_transforms, rot_weight=rot_weight, trans_weight=trans_weight)
                 val_loss += loss.item()
+
+                # Compute simple per-step rotation (degrees) and translation errors as quantitative pose metrics
+                batch_size, seq_len_minus_one, _ = pred_transforms.shape
+                pred_se3 = GeometryUtils.representation_to_se3(pred_transforms.view(-1, 9))
+                gt_se3 = gt_transforms.view(-1, 4, 4)
+
+                rot_err_rad = GeometryUtils.geodesic_loss(
+                    pred_se3[:, :3, :3],
+                    gt_se3[:, :3, :3],
+                )
+                trans_err = torch.norm(
+                    pred_se3[:, :3, 3] - gt_se3[:, :3, 3],
+                    dim=1,
+                )
+
+                mean_rot_deg = (rot_err_rad.mean().item() * 180.0) / math.pi
+                mean_trans = trans_err.mean().item()
+                val_rot_error_deg += mean_rot_deg
+                val_trans_error += mean_trans
+
         avg_val_loss = val_loss / len(val_dataloader)
-        print(f"Validation Loss: {avg_val_loss:.4f}")
+        avg_rot_error_deg = val_rot_error_deg / len(val_dataloader)
+        avg_trans_error = val_trans_error / len(val_dataloader)
+        print(
+            f"Validation Loss: {avg_val_loss:.4f}, "
+            f"RotErr (deg): {avg_rot_error_deg:.2f}, "
+            f"TransErr: {avg_trans_error:.4f}"
+        )
         lr_scheduler.step(avg_val_loss)
+        with open(metrics_path, "a", encoding="utf-8") as f:
+            f.write(
+                f"{epoch}\t{avg_val_loss:.6f}\t{avg_rot_error_deg:.4f}\t{avg_trans_error:.6f}\n"
+            )
 
 
 if __name__ == "__main__":    # Initialize the dataset and dataloaders
