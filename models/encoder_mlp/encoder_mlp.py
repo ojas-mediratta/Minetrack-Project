@@ -34,11 +34,18 @@ class EncoderMLP(nn.Module):
         # 1x1 Convolutions to reduce feature depth without destroying the 8x8 grid
         self.bottleneck_encode = nn.Conv2d(512, latent_channels, kernel_size=1)
 
-        # flatten the bottleneck output to a vector of size latent_channels * 8 * 8
+        self.spatial_reduction = nn.Sequential(
+            nn.Conv2d(latent_channels, 128, kernel_size=3, stride=2, padding=1), # 8x8 -> 4x4
+            nn.BatchNorm2d(128),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(128, 256, kernel_size=3, stride=2, padding=1), # 4x4 -> 2x2
+            nn.BatchNorm2d(256),
+            nn.ReLU(inplace=True)
+        )
 
         # MLP taking 2 vectors of size latent_dim and outputting a 9-vector of relative transform parameters (6DOF rotation + 3D translation)
         self.mlp = nn.Sequential(
-            nn.Linear(latent_channels * 8 * 8, 512),
+            nn.Linear(256 * 2 * 2, 512),
             nn.ReLU(inplace=True),
             nn.Linear(512, 256),
             nn.ReLU(inplace=True),
@@ -51,7 +58,8 @@ class EncoderMLP(nn.Module):
         # Encode both images into latent vectors
         latent1 = self.encoder(x)
         latent1 = self.bottleneck_encode(latent1)
-        latent1 = latent1.view(latent1.size(0), -1) # Flatten to [Batch, latent_channels*8*8]
+        latent1 = self.spatial_reduction(latent1)
+        latent1 = latent1.view(latent1.size(0), -1) # Flatten to [Batch, 256*2*2]
 
         relative_transform = self.mlp(latent1) # [Batch, 9]
 
