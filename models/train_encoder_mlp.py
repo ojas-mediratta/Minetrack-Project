@@ -12,6 +12,38 @@ except ModuleNotFoundError:
 from sequential_loss import SequentialLoss
 from torch.utils.data import DataLoader, random_split
 
+def find_latest_checkpoint(checkpoint_dir, prefix):
+    if not os.path.isdir(checkpoint_dir):
+        return None
+
+    max_epoch = -1
+    latest_checkpoint = None
+    for filename in os.listdir(checkpoint_dir):
+        if not (filename.startswith(prefix) and filename.endswith(".pth")):
+            continue
+        try:
+            epoch = int(filename.split("_")[-1].split(".")[0])
+        except ValueError:
+            continue
+        if epoch > max_epoch:
+            max_epoch = epoch
+            latest_checkpoint = os.path.join(checkpoint_dir, filename)
+    return latest_checkpoint
+
+def load_dual_encoder_weights(model, checkpoint_path, map_location="cpu"):
+    checkpoint = torch.load(checkpoint_path, map_location=map_location)
+    model_state = model.state_dict()
+    transferable_prefixes = ("encoder.", "bottleneck_encode.")
+    pretrained_state = {
+        key: value for key, value in checkpoint.items()
+        if key in model_state
+        and value.shape == model_state[key].shape
+        and any(key.startswith(prefix) for prefix in transferable_prefixes)
+    }
+    model_state.update(pretrained_state)
+    model.load_state_dict(model_state)
+    return sorted(pretrained_state.keys())
+
 def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: SequenceLengthScheduler, num_epochs=50, save_every=5, save_dir="checkpoints_mlp"):
     # 1. Setup Device (Automatically use your GPU if available)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -26,15 +58,21 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
     os.makedirs(save_dir, exist_ok=True)
 
     # 4. The Main Loop
-    model.train() # Tell PyTorch we are in training mode
     # for param in model.encoder.parameters():
     #     param.requires_grad = False # Freeze encoder parameters
+    history = {
+        "epoch": [],
+        "train_loss": [],
+        "val_loss": [],
+        "sequence_length": [],
+    }
 
     for epoch in range(1, num_epochs + 1):
+        model.train() # Tell PyTorch we are in training mode
         running_loss = 0.0
-        
+        schedule_mode = scheduler.get_mode(epoch)
+
         for batch_idx, (frames, gt_transforms) in enumerate(train_dataloader):
-            # get scheduled sequence length for this epoch
             seq_length = scheduler.get_length(epoch)
             # print(f"Epoch {epoch}, Batch {batch_idx}: Using sequence length {seq_length}")
             # DYNAMICALLY SLICE THE TENSORS
@@ -82,10 +120,11 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
 
         model.eval() # Switch to evaluation mode after training
         val_loss = 0.0
+        val_seq_length = scheduler.max_seq_length if schedule_mode == "random" else schedule_mode
         with torch.no_grad(): # Disable gradient calculations for validation
             for frames, gt_transforms in val_dataloader:
-                frames = frames.to(device, non_blocking=True).float() / 255.0
-                gt_transforms = gt_transforms.to(device, non_blocking=True).float()
+                frames = frames[:, :val_seq_length].to(device, non_blocking=True).float() / 255.0
+                gt_transforms = gt_transforms[:, :val_seq_length - 1].to(device, non_blocking=True).float()
                 pred_transforms = []
                 for i in range(frames.size(1) - 1):
                     img1 = frames[:, i]
@@ -97,6 +136,12 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
                 val_loss += loss.item()
         avg_val_loss = val_loss / len(val_dataloader)
         print(f"Validation Loss: {avg_val_loss:.4f}")
+        history["epoch"].append(epoch)
+        history["train_loss"].append(avg_loss)
+        history["val_loss"].append(avg_val_loss)
+        history["sequence_length"].append(schedule_mode)
+
+    return history
 
 
 if __name__ == "__main__":    # Initialize the dataset and dataloaders
@@ -112,14 +157,14 @@ if __name__ == "__main__":    # Initialize the dataset and dataloaders
     val_dataloader = DataLoader(val_dataset, batch_size=32, shuffle=False, num_workers=4, pin_memory=True)
 
     # Initialize the model
-    model = EncoderMLP(latent_dim=1024)
+    model = EncoderMLP(latent_channels=64)
 
-    # retrieve encoder parameters from autoencoder checkpoint
-    autoencoder_checkpoint = torch.load("checkpoints/autoencoder_epoch_20.pth", map_location="cpu")
-    model_dict = model.state_dict()
-    pretrained_dict = {k: v for k, v in autoencoder_checkpoint.items() if k in model_dict and "encoder" in k}
-    model_dict.update(pretrained_dict)
-    model.load_state_dict(model_dict)
+    dual_checkpoint_path = find_latest_checkpoint("checkpoints_dual", "autoencoder_dual_epoch_")
+    if dual_checkpoint_path is not None:
+        loaded_keys = load_dual_encoder_weights(model, dual_checkpoint_path)
+        print(f"Loaded {len(loaded_keys)} encoder weights from {dual_checkpoint_path}")
+    else:
+        print("No dual autoencoder checkpoint found. Training EncoderMLP from scratch.")
     # try getting encoder MLP checkpoint
     # encoder_mlp_checkpoint_path = torch.load("checkpoints_mlp/encoder_mlp_epoch_100.pth", map_location="cpu")
     # model.load_state_dict(encoder_mlp_checkpoint_path)

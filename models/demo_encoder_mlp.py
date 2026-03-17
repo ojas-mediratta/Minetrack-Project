@@ -28,7 +28,7 @@ def demo_encoder_mlp():
     loader = DataLoader(dataset, batch_size=1, shuffle=False)
 
     # --- 2. create and load the model ---
-    model = EncoderMLP(latent_dim=1024)
+    model = EncoderMLP(latent_channels=64)
     checkpoint_dir = "./checkpoints_mlp"
     if not os.path.isdir(checkpoint_dir):
         raise FileNotFoundError(f"Checkpoint directory does not exist: {checkpoint_dir}")

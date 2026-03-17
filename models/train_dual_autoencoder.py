@@ -55,10 +55,20 @@ def train_dual_autoencoder(model, train_dataloader, val_dataloader, num_epochs=5
     os.makedirs(save_dir, exist_ok=True)
 
     # 4. The Main Loop
-    model.train() # Tell PyTorch we are in training mode
+    history = {
+        "epoch": [],
+        "train_loss": [],
+        "train_image_loss": [],
+        "train_diff_loss": [],
+        "val_image_loss": [],
+        "val_diff_loss": [],
+    }
     
     for epoch in range(1, num_epochs + 1):
+        model.train() # Tell PyTorch we are in training mode
         running_loss = 0.0
+        running_loss_img = 0.0
+        running_loss_diff = 0.0
         
         for batch_idx, (frames, _) in enumerate(train_dataloader):
             # Move your 256x256 image batch to the GPU
@@ -80,6 +90,8 @@ def train_dual_autoencoder(model, train_dataloader, val_dataloader, num_epochs=5
             optimizer.step()
 
             running_loss += loss.item()
+            running_loss_img += loss_img.item()
+            running_loss_diff += loss_diff.item()
 
             # Print a status update every 50 batches
             if batch_idx % 50 == 0:
@@ -98,12 +110,23 @@ def train_dual_autoencoder(model, train_dataloader, val_dataloader, num_epochs=5
                 val_loss_diff += criterion_diff(rec_diff, img2 - img1).item()
         avg_val_loss_img = val_loss_img / len(val_dataloader)
         avg_val_loss_diff = val_loss_diff / len(val_dataloader)
+        avg_train_loss = running_loss / len(train_dataloader)
+        avg_train_loss_img = running_loss_img / len(train_dataloader)
+        avg_train_loss_diff = running_loss_diff / len(train_dataloader)
         print(f"==> Epoch {epoch} Validation Image Loss: {avg_val_loss_img:.6f}, Validation Diff Loss: {avg_val_loss_diff:.6f}")
+        history["epoch"].append(epoch)
+        history["train_loss"].append(avg_train_loss)
+        history["train_image_loss"].append(avg_train_loss_img)
+        history["train_diff_loss"].append(avg_train_loss_diff)
+        history["val_image_loss"].append(avg_val_loss_img)
+        history["val_diff_loss"].append(avg_val_loss_diff)
         # Save the model checkpoint every 'save_every' epochs
         if epoch % save_every == 0:
             checkpoint_path = os.path.join(save_dir, f"autoencoder_dual_epoch_{epoch}.pth")
             torch.save(model.state_dict(), checkpoint_path)
             print(f"Saved model checkpoint at: {checkpoint_path}")
+
+    return history
 
 if __name__ == "__main__":
     # Initialize your dataset and dataloader here

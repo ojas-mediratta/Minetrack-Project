@@ -49,9 +49,14 @@ def train_autoencoder(model, train_dataloader, val_dataloader, num_epochs=50, sa
     os.makedirs(save_dir, exist_ok=True)
 
     # 4. The Main Loop
-    model.train() # Tell PyTorch we are in training mode
+    history = {
+        "epoch": [],
+        "train_loss": [],
+        "val_loss": [],
+    }
     
     for epoch in range(1, num_epochs + 1):
+        model.train() # Tell PyTorch we are in training mode
         running_loss = 0.0
         
         for batch_idx, frames in enumerate(train_dataloader):
@@ -89,6 +94,9 @@ def train_autoencoder(model, train_dataloader, val_dataloader, num_epochs=50, sa
         # Calculate the average loss across the entire epoch
         epoch_loss = running_loss / len(train_dataloader)
         print(f"==> Epoch {epoch} Complete. Average Loss: {epoch_loss:.6f}")
+        history["epoch"].append(epoch)
+        history["train_loss"].append(epoch_loss)
+        history["val_loss"].append(avg_val_loss)
 
         # --- Checkpointing (Saving) ---
         if epoch % save_every == 0:
@@ -96,6 +104,8 @@ def train_autoencoder(model, train_dataloader, val_dataloader, num_epochs=50, sa
             # We save the 'state_dict' (the raw weights), not the entire class object. This is best practice.
             torch.save(model.state_dict(), checkpoint_path)
             print(f"Saved checkpoint: {checkpoint_path}")
+
+    return history
 
 # --- Execution ---
 if __name__ == "__main__":

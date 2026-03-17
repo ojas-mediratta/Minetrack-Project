@@ -121,18 +121,23 @@ class SequenceLengthScheduler:
 
     def get_length(self, epoch):
         # Find the active configuration for the current epoch
-        current_mode = self.schedule[0][1]
-        for milestone_epoch, mode in self.schedule:
-            if epoch >= milestone_epoch:
-                current_mode = mode
-            else:
-                break
+        current_mode = self.get_mode(epoch)
 
         # If we are in the randomization phase, pick a length for this specific batch
         if current_mode == 'random':
             return random.randint(2, self.max_seq_length)
         else:
             return current_mode
+
+    def get_mode(self, epoch):
+        # Find the active configuration for the current epoch
+        current_mode = self.schedule[0][1]
+        for milestone_epoch, mode in self.schedule:
+            if epoch >= milestone_epoch:
+                current_mode = mode
+            else:
+                break
+        return current_mode
 
 
 if __name__ == "__main__":
