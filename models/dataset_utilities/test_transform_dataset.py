@@ -2,15 +2,28 @@ import torch
 import numpy as np
 from frame_transform_dataset import FrameTransformDataset
 from short_seq_transform_dataset import ShortSeqTransformDataset
+from extracted_frames_dataset import ExtractedFramesDataset
 from torch.utils.data import DataLoader
 import cv2
 
-dataset_to_test = "FrameTransformDataset" # Change this to "FrameTransformDataset" to test the FrameTransformDataset instead
+dataset_to_test = "ExtractedFramesDataset" # Change this to "FrameTransformDataset" to test the FrameTransformDataset instead
 
 if __name__ == "__main__":
     match dataset_to_test:
+        case "ExtractedFramesDataset":
+            dataset = ExtractedFramesDataset(extracted_dir="../../data/plains_data/")
+            loader = DataLoader(dataset, batch_size=1, shuffle=True)
+
+            for batch_idx, frame in enumerate(loader):
+                viz_img = frame[0].permute(1, 2, 0).numpy()  # Shape: [H, W, 3]
+                viz_img = cv2.cvtColor(viz_img, cv2.COLOR_RGB2BGR)  # Convert to BGR for OpenCV
+                cv2.imshow("Extracted Frame", viz_img)
+                k = cv2.waitKey(0)  # Wait indefinitely until a key is pressed
+                if k == 27:  # Press 'Esc' to exit early
+                    break
+            cv2.destroyAllWindows()
         case "FrameTransformDataset":
-            dataset = FrameTransformDataset(extracted_dir="../../data/nether/", max_skip=10)
+            dataset = FrameTransformDataset(extracted_dir="../../data/plains_data/", max_skip=10)
             loader = DataLoader(dataset, batch_size=1, shuffle=True)
 
             for imgs, gt_transform in loader:
