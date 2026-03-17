@@ -1,6 +1,8 @@
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.optim as optim
+import math
 import os
 from autoencoder_standard.autoencoder import SimpleAutoencoder
 # from dataset_utilities.frame_dataset import MinecraftFrameDataset
@@ -48,6 +50,14 @@ def train_autoencoder(model, train_dataloader, val_dataloader, num_epochs=50, sa
     # 3. Create a folder to hold your saved models
     os.makedirs(save_dir, exist_ok=True)
 
+    # Minimal metrics logging (one line per epoch)
+    metrics_dir = "metrics"
+    metrics_path = os.path.join(metrics_dir, "autoencoder_val_metrics.txt")
+    os.makedirs(metrics_dir, exist_ok=True)
+    if not os.path.exists(metrics_path):
+        with open(metrics_path, "w", encoding="utf-8") as f:
+            f.write("epoch\tval_loss\tval_psnr_db\n")
+
     # 4. The Main Loop
     history = {
         "epoch": [],
@@ -83,13 +93,24 @@ def train_autoencoder(model, train_dataloader, val_dataloader, num_epochs=50, sa
         
         model.eval()  # Set the model to evaluation mode for validation
         val_loss = 0.0
+        val_psnr = 0.0
         with torch.no_grad():  # Disable gradient calculations for validation
             for val_frames in val_dataloader:
                 val_frames = val_frames.to(device, non_blocking=True).float() / 255.0
                 val_reconstructed = model(val_frames)
-                val_loss += criterion(val_reconstructed, val_frames).item()
+                batch_loss = criterion(val_reconstructed, val_frames).item()
+                val_loss += batch_loss
+
+                # Compute a simple PSNR metric on the validation set for quantitative reconstruction quality
+                mse = F.mse_loss(val_reconstructed, val_frames).item()
+                if mse > 0:
+                    psnr = 10 * math.log10(1.0 / mse)
+                    val_psnr += psnr
         avg_val_loss = val_loss / len(val_dataloader)
-        print(f"==> Epoch {epoch} Validation Loss: {avg_val_loss:.6f}")
+        avg_val_psnr = val_psnr / len(val_dataloader)
+        print(f"==> Epoch {epoch} Validation Loss: {avg_val_loss:.6f}, PSNR: {avg_val_psnr:.2f} dB")
+        with open(metrics_path, "a", encoding="utf-8") as f:
+            f.write(f"{epoch}\t{avg_val_loss:.6f}\t{avg_val_psnr:.4f}\n")
         
         # Calculate the average loss across the entire epoch
         epoch_loss = running_loss / len(train_dataloader)

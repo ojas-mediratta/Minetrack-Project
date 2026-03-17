@@ -106,6 +106,21 @@ class GeometryUtils:
         
         # 4. Weighted Sum
         return (rot_weight * loss_rot) + (trans_weight * loss_trans)
+    
+    @staticmethod
+    def total_se3_loss_gtse3(pred_9d, gt_se3, rot_weight=1.0, trans_weight=1.0):
+        """
+        Variant of total_se3_loss that accepts ground truth in SE(3) format directly.
+        """
+        pred_se3 = GeometryUtils.representation_to_se3(pred_9d)
+        
+        R_pred, t_pred = pred_se3[:, :3, :3], pred_se3[:, :3, 3]
+        R_gt, t_gt = gt_se3[:, :3, :3], gt_se3[:, :3, 3]
+        
+        loss_rot = GeometryUtils.geodesic_loss(R_pred, R_gt).mean()
+        loss_trans = F.mse_loss(t_pred, t_gt)
+        
+        return (rot_weight * loss_rot) + (trans_weight * loss_trans)
 
 
 class SequenceLengthScheduler:
