@@ -7,7 +7,7 @@ from torch.utils.data import Dataset
 class ExtractedFramesDataset(Dataset):
     def __init__(self, extracted_dir):
         # Grab all PNG files and sort them
-        self.image_paths = sorted(glob.glob(os.path.join(extracted_dir, "**/*.png"), recursive=True))
+        self.image_paths = sorted(glob.glob(os.path.join(extracted_dir, "**/color*.png"), recursive=True))
         print(f"Found {len(self.image_paths)} extracted frames.")
 
     def __len__(self):
