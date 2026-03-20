@@ -9,7 +9,7 @@ import cv2
 
 def demo_autoencoder():
     # --- 1. Prepare the Dataset and DataLoader ---
-    dataset = ExtractedFramesDataset(extracted_dir="../data/nether/")
+    dataset = ExtractedFramesDataset(extracted_dir="../data/plains_data/")
     dataloader = DataLoader(dataset, batch_size=16, shuffle=True, num_workers=4, pin_memory=True)
     
     # --- 2. Initialize the Autoencoder Model ---

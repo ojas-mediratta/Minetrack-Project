@@ -5,6 +5,7 @@ import os
 from autoencoder_dual.autoencoder_dual import AutoencoderDual
 from dataset_utilities.frame_transform_dataset import FrameTransformDataset
 from torch.utils.data import DataLoader, random_split
+from torchvision.transforms import v2
 from pytorch_msssim import ssim
 
 class SSIM_L1_Loss(nn.Module):
@@ -49,7 +50,21 @@ def train_dual_autoencoder(model, train_dataloader, val_dataloader, num_epochs=5
     criterion_img = SSIM_L1_Loss(alpha=0.85) # Custom loss that combines SSIM and L1 for better perceptual quality
     criterion_diff = L1_Loss() # L1 loss for the difference image
     diff_weight = 10. # You can adjust this weight to balance the importance of the two tasks
-    optimizer = optim.Adam(model.parameters(), lr=1e-4)
+    optimizer = optim.Adam(model.parameters(), lr=1e-3)
+
+    train_augmentations = v2.Compose([
+        v2.ToImage(),                   # Convert to tensor-based image
+        v2.ColorJitter(
+            brightness=0.3,             # Randomly change brightness by +/- 30%
+            contrast=0.3,               # Randomly change contrast by +/- 30%
+            saturation=0.2,             # Randomly change saturation by +/- 20%
+            hue=0.02                    # Slight hue shifts (good for different biomes)
+        ),
+        v2.GaussianBlur(
+            kernel_size=3,              # Small kernel to keep it "slight"
+            sigma=(0.1, 1.5)            # Range of blur intensity
+        )
+    ])
 
     # 3. Create a folder to hold your saved models
     os.makedirs(save_dir, exist_ok=True)
@@ -73,6 +88,7 @@ def train_dual_autoencoder(model, train_dataloader, val_dataloader, num_epochs=5
         for batch_idx, (frames, _) in enumerate(train_dataloader):
             # Move your 256x256 image batch to the GPU
             frames = frames.to(device, non_blocking=True).float() / 255.0
+            frames = train_augmentations(frames) # apply augmentations to the whole sequence together to maintain consistency between frames
 
             # convert frames from shape [Batch, 2, 3, H, W] to [Batch, 6, H, W] by concatenating the two images in the channel dimension
             img1 = frames[:, 0] # [Batch, 3, H, W]
@@ -130,7 +146,7 @@ def train_dual_autoencoder(model, train_dataloader, val_dataloader, num_epochs=5
 
 if __name__ == "__main__":
     # Initialize your dataset and dataloader here
-    dataset = FrameTransformDataset(extracted_dir="../data/nether/", max_skip=20)
+    dataset = FrameTransformDataset(extracted_dir="../data/plains_data/", max_skip=5)
     train_size = int(0.8 * len(dataset))
     val_size = len(dataset) - train_size
     train_dataset, val_dataset = random_split(dataset, [train_size, val_size])

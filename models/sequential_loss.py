@@ -22,7 +22,7 @@ class SequentialLoss(nn.Module):
     def __init__(self):
         super(SequentialLoss, self).__init__()
 
-    def forward(self, pred_transforms_9d, gt_transforms_se3, rot_weight=1.0, trans_weight=1.0):
+    def forward(self, pred_transforms_9d, gt_transforms_se3, rot_weight=1.0, trans_weight=1.0, mag_weight=1.0):
         """
         pred_transforms_9d: Tensor of shape (Batch, Seq_len-1, 9) - predicted relative transforms in 9D representation
         gt_transforms_se3: Tensor of shape (Batch, Seq_len-1, 4, 4) - ground truth relative transforms in SE(3) representation
@@ -66,7 +66,10 @@ class SequentialLoss(nn.Module):
                 # print(f"Ground truth pose:\n{gt_pose}")
                 rot_loss = GeometryUtils.geodesic_loss(pred_pose[:3, :3].unsqueeze(0), gt_pose[:3, :3].unsqueeze(0))
                 trans_loss = torch.norm(pred_pose[:3, 3] - gt_pose[:3, 3])
-                total_loss += rot_loss * rot_weight + trans_loss * trans_weight
+                norm_pred = torch.norm(pred_pose[:3, 3])
+                norm_gt = torch.norm(gt_pose[:3, 3])
+                mag_loss = torch.abs(norm_pred - norm_gt)
+                total_loss += rot_loss * rot_weight + trans_loss * trans_weight + mag_loss * mag_weight
 
         total_loss /= (batch_size * seq_len)
         return total_loss

@@ -40,6 +40,7 @@ def demo_encoder_mlp():
          if f.startswith("encoder_mlp_epoch_")],
         default=0,
     )
+    max_epoch = 60
     checkpoint_path = os.path.join(checkpoint_dir, f"encoder_mlp_epoch_{max_epoch}.pth")
     print(f"Using checkpoint: {checkpoint_path}")
     if os.path.exists(checkpoint_path):

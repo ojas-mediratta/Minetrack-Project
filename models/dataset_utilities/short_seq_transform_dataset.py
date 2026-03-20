@@ -7,12 +7,30 @@ import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 from torch.utils.data import Dataset
+from torchvision.transforms import v2
 try:
     from dataset_utilities.frame_transform_dataset import FrameTransformDataset
 except ModuleNotFoundError:
     from frame_transform_dataset import FrameTransformDataset
 
 class ShortSeqTransformDataset(Dataset):
+    # train_augmentations = v2.Compose([
+    #     v2.ToImage(),                   # Convert to tensor-based image
+    #     v2.ToDtype(torch.float32, scale=True), # Normalize to [0, 1]
+    #     v2.ColorJitter(
+    #         brightness=0.3,             # Randomly change brightness by +/- 30%
+    #         contrast=0.3,               # Randomly change contrast by +/- 30%
+    #         saturation=0.2,             # Randomly change saturation by +/- 20%
+    #         hue=0.02                    # Slight hue shifts (good for different biomes)
+    #     ),
+    #     v2.GaussianBlur(
+    #         kernel_size=3,              # Small kernel to keep it "slight"
+    #         sigma=(0.1, 1.5)            # Range of blur intensity
+    #     ),
+    #     # Optional: Adds a tiny bit of salt-and-pepper style noise
+    #     v2.RandomGrayscale(p=0.05),
+    #     v2.ToDtype(torch.uint8, scale=True)             # Convert back to uint8 for consistency with model input
+    # ])
     def __init__(self, extracted_dir, max_skip=20, seq_length=5):
         self.runs = []
         self.max_skip = max_skip
@@ -69,6 +87,7 @@ class ShortSeqTransformDataset(Dataset):
                         relative_transform = np.linalg.inv(gt_transforms[i]) @ gt_transforms[i + 1]
                         relative_transforms.append(relative_transform)
                     frames = torch.stack(frames) # [seq_length, 3, H, W]
+                    # frames = self.train_augmentations(frames) # apply augmentations to the whole sequence together to maintain consistency between frames
                     relative_transforms = torch.tensor(np.stack(relative_transforms), dtype=torch.float32) # [seq_length-1, 4, 4]
                     return frames, relative_transforms
                 cumulative += len(run) - self.seq_length + 1

@@ -37,17 +37,21 @@ class EncoderMLP(nn.Module):
         self.spatial_reduction = nn.Sequential(
             nn.Conv2d(latent_channels, 128, kernel_size=3, stride=2, padding=1), # 8x8 -> 4x4
             nn.BatchNorm2d(128),
+            nn.Dropout2d(0.3),
             nn.ReLU(inplace=True),
             nn.Conv2d(128, 256, kernel_size=3, stride=2, padding=1), # 4x4 -> 2x2
             nn.BatchNorm2d(256),
+            nn.Dropout2d(0.3),
             nn.ReLU(inplace=True)
         )
 
         # MLP taking 2 vectors of size latent_dim and outputting a 9-vector of relative transform parameters (6DOF rotation + 3D translation)
         self.mlp = nn.Sequential(
             nn.Linear(256 * 2 * 2, 512),
+            nn.Dropout(0.3),
             nn.ReLU(inplace=True),
             nn.Linear(512, 256),
+            nn.Dropout(0.3),
             nn.ReLU(inplace=True),
             nn.Linear(256, 9) # Output: [6DOF rotation (6), 3D translation (3) = 9 total parameters]
         )
