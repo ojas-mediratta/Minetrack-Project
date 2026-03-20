@@ -13,6 +13,7 @@ except ModuleNotFoundError:
 from sequential_loss import SequentialLoss
 from torch.utils.data import DataLoader, random_split
 from torch.optim.lr_scheduler import ReduceLROnPlateau
+from torchvision.transforms import v2
 
 
 def find_latest_checkpoint(checkpoint_dir, prefix):
@@ -56,12 +57,27 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
     print(f"Training on device: {device}")
 
     # 2. Setup Loss and Optimizer
-    criterion = SequentialLoss()  # Custom loss that evaluates the cumulative trajectory error over a sequence of predicted transforms
-    optimizer = optim.Adam(model.parameters(), lr=1e-4)
-    lr_scheduler = ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=3, min_lr=1e-7)
+    criterion = SequentialLoss() # Custom loss that evaluates the cumulative trajectory error over a sequence of predicted transforms
+    optimizer = optim.Adam(model.parameters(), lr=1e-3)
+
+    lr_scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=3, min_lr=1e-7)
 
     # 3. Create a folder to hold your saved models
     os.makedirs(save_dir, exist_ok=True)
+
+    # train_augmentations = v2.Compose([
+    #     v2.ToImage(),                   # Convert to tensor-based image
+    #     v2.ColorJitter(
+    #         brightness=0.3,             # Randomly change brightness by +/- 30%
+    #         contrast=0.3,               # Randomly change contrast by +/- 30%
+    #         saturation=0.2,             # Randomly change saturation by +/- 20%
+    #         hue=0.02                    # Slight hue shifts (good for different biomes)
+    #     ),
+    #     v2.GaussianBlur(
+    #         kernel_size=3,              # Small kernel to keep it "slight"
+    #         sigma=(0.1, 1.5)            # Range of blur intensity
+    #     )
+    # ])
 
     # Minimal metrics logging (one line per epoch)
     metrics_dir = "metrics"
@@ -82,6 +98,7 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
     # Weighting of rotation vs translation loss, derived from dataset variance.
     rot_weight = 732
     trans_weight = 474
+    mag_weight = 300
 
     for epoch in range(1, num_epochs + 1):
         model.train()
@@ -102,14 +119,20 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
             optimizer.zero_grad()
 
             pred_transforms = []
-            for i in range(frames.size(1) - 1):
-                img1 = frames[:, i]
-                img2 = frames[:, i + 1]
-                out9 = model(img1, img2)
+            for i in range(frames.size(1) - 1): # frames shape: [Batch, Seq_len, 3, H, W]
+                imgs = frames[:, i:i+2] # Get the pair of frames for this step, shape: [Batch, 2, 3, H, W]
+                # imgs = train_augmentations(imgs) # apply augmentations to the pair of frames together to maintain consistency
+                img1 = imgs[:, 0]   # [Batch, 3, H, W]
+                img2 = imgs[:, 1] # [Batch, 3, H, W]
+                out9 = model(img1, img2) # [Batch, 9]
                 pred_transforms.append(out9)
             pred_transforms = torch.stack(pred_transforms, dim=1)
 
-            loss = criterion(pred_transforms, gt_transforms, rot_weight=rot_weight, trans_weight=trans_weight)
+            # Compute loss between predicted and ground truth transforms
+            # loss = criterion(pred_transform, gt_transform, rot_weight, trans_weight)
+            loss = criterion(pred_transforms, gt_transforms, rot_weight=rot_weight, trans_weight=trans_weight, mag_weight=mag_weight)
+
+            # Backward pass and optimization step
             loss.backward()
             optimizer.step()
 
@@ -149,9 +172,8 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
                     img2 = frames[:, i + 1]
                     out9 = model(img1, img2)
                     pred_transforms.append(out9)
-                pred_transforms = torch.stack(pred_transforms, dim=1)
-
-                loss = criterion(pred_transforms, gt_transforms, rot_weight=rot_weight, trans_weight=trans_weight)
+                pred_transforms = torch.stack(pred_transforms, dim=1) # [Batch, Seq_len-1, 9]
+                loss = criterion(pred_transforms, gt_transforms, rot_weight, trans_weight, mag_weight)
                 val_loss += loss.item()
 
                 pred_se3 = GeometryUtils.representation_to_se3(pred_transforms.view(-1, 9))
@@ -197,7 +219,7 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
 
 if __name__ == "__main__":
     MAX_SEQ_LENGTH = 4
-    dataset = ShortSeqTransformDataset(extracted_dir="../data/plains_data/", max_skip=5, seq_length=MAX_SEQ_LENGTH)
+    dataset = ShortSeqTransformDataset(extracted_dir="../data/plains_data/", max_skip=3, seq_length=MAX_SEQ_LENGTH)
     # dataset = FrameTransformDataset(extracted_dir="../data/plains_data/", max_skip=8)
     total_size = len(dataset)
     train_size = int(0.95 * total_size)
@@ -209,17 +231,34 @@ if __name__ == "__main__":
 
     model = EncoderMLP(latent_channels=64)
 
-    dual_checkpoint_path = find_latest_checkpoint("checkpoints_dual", "autoencoder_dual_epoch_")
-    if dual_checkpoint_path is not None:
-        loaded_keys = load_dual_encoder_weights(model, dual_checkpoint_path)
-        print(f"Loaded {len(loaded_keys)} encoder weights from {dual_checkpoint_path}")
-    else:
-        print("No dual autoencoder checkpoint found. Training EncoderMLP from scratch.")
-
+    # retrieve encoder parameters from autoencoder checkpoint
+    autoencoder_checkpoint = torch.load("checkpoints_dual/autoencoder_dual_epoch_15.pth", map_location="cpu")
+    model_dict = model.state_dict()
+    pretrained_dict = {k: v for k, v in autoencoder_checkpoint.items() if k in model_dict and ("encoder" in k or "bottleneck" in k)}
+    model_dict.update(pretrained_dict)
+    model.load_state_dict(model_dict)
+    # try getting encoder MLP checkpoint
+    # encoder_mlp_checkpoint_path = torch.load("checkpoints_mlp/encoder_mlp_epoch_80.pth", map_location="cpu")
+    # model.load_state_dict(encoder_mlp_checkpoint_path)
+    # print("Initialized model and loaded weights from checkpoint if available.")
+    # schedule_config = {
+    #     1: 2,  # Start with sequence length of 2 for the first epoch
+    #     11: 3,  # Start with sequence length of 3 for the first epoch
+    #     21: 4, # Increase to sequence length of 4 at epoch 11
+    #     31: 'random' # After epoch 20, randomly sample sequence lengths between 3 and MAX_SEQ_LENGTH for each batch
+    # }
+    # toy schedule config for testing
+    # schedule_config = {
+    #     1: 3,  # Start with sequence length of 3 for the first epoch
+    #     6: 4, # Increase to sequence length of 4 at epoch 6
+    #     11: 5,
+    #     16: 6,
+    #     21: 'random'
+    # }
     schedule_config = {
         1: 2,
-        11: 3,
-        21: 4,
+        25: 3,
+        40: 4,
     }
 
     scheduler = SequenceLengthScheduler(schedule_config, MAX_SEQ_LENGTH)

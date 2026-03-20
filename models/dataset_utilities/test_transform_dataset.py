@@ -4,9 +4,10 @@ from frame_transform_dataset import FrameTransformDataset
 from short_seq_transform_dataset import ShortSeqTransformDataset
 from extracted_frames_dataset import ExtractedFramesDataset
 from torch.utils.data import DataLoader
+from torchvision.transforms import v2
 import cv2
 
-dataset_to_test = "ExtractedFramesDataset" # Change this to "FrameTransformDataset" to test the FrameTransformDataset instead
+dataset_to_test = "ShortSeqTransformDataset" # Change this to "FrameTransformDataset" to test the FrameTransformDataset instead
 
 if __name__ == "__main__":
     match dataset_to_test:
@@ -53,7 +54,20 @@ if __name__ == "__main__":
                 if k == 27:  # Press 'Esc' to exit early
                     break
         case "ShortSeqTransformDataset":
-            dataset = ShortSeqTransformDataset(extracted_dir="../../data/dataloader_test_data/", max_skip=2, seq_length=5)
+            train_augmentations = v2.Compose([
+                v2.ToImage(),                   # Convert to tensor-based image
+                v2.ColorJitter(
+                    brightness=0.3,             # Randomly change brightness by +/- 30%
+                    contrast=0.3,               # Randomly change contrast by +/- 30%
+                    saturation=0.2,             # Randomly change saturation by +/- 20%
+                    hue=0.02                    # Slight hue shifts (good for different biomes)
+                ),
+                v2.GaussianBlur(
+                    kernel_size=3,              # Small kernel to keep it "slight"
+                    sigma=(0.1, 1.5)            # Range of blur intensity
+                )
+            ])
+            dataset = ShortSeqTransformDataset(extracted_dir="../../data/plains_overfit/", max_skip=2, seq_length=5)
             loader = DataLoader(dataset, batch_size=1, shuffle=False)
 
             for frames_seq, transforms_seq in loader:
@@ -61,7 +75,12 @@ if __name__ == "__main__":
                 print("Transforms sequence shape:", transforms_seq.shape)  # Should be [1, seq_len-1, 4, 4]
                 
                 for frame_num in range(frames_seq.size(1)):
-                    frame = frames_seq[0, frame_num].permute(1, 2, 0).numpy()  # Shape: [H, W, 3]
+                    # frame = frames_seq[0, frame_num].permute(1, 2, 0).numpy()  # Shape: [H, W, 3]
+                    frame = frames_seq[0, frame_num]  # Shape: [3, H, W]
+                    frame = frame.float() / 255.0
+                    frame = train_augmentations(frame)  # Apply augmentations to the whole sequence together to maintain consistency between frames
+                    frame = frame.permute(1, 2, 0).numpy()  # Shape: [H, W, 3]
+                    frame = (frame * 255.0).astype(np.uint8)
                     frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)  # Convert back to BGR for OpenCV
                     cv2.imshow(f"Frame {frame_num}", frame)
                     k = cv2.waitKey(0)  # Wait for a key press to move to the next frame
