@@ -1,5 +1,7 @@
-data/*
-**/__pycache__/*
+data/
 *.pt
 *.pth
-**/checkpoints/*
+**/checkpoints/
+**/__pycache__/
+**/.ipynb_checkpoints/
+**/metrics/

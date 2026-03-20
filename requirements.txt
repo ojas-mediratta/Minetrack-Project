@@ -1,0 +1,14 @@
+torch
+torchvision
+torchaudio
+numpy
+pandas
+matplotlib
+scipy
+opencv-python
+pillow
+jupyterlab
+ipykernel
+ffmpeg-python
+pytorch-msssim
+python-dateutil
