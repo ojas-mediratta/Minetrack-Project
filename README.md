@@ -57,7 +57,7 @@ Our project repository contains 33 directories, 54 files. Below is the ASCII tre
 │   │                       │       └── icon.png
 │   │                       ├── fabric.mod.json
 │   │                       └── vision-data-collector.mixins.json
-│   └── README.md
+│   └── tutorial.md
 ├── data_visualization
 │   └── path-visualizer.py
 ├── models
