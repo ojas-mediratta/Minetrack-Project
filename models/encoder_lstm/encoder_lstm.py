@@ -3,7 +3,7 @@ import torch.nn as nn
 from autoencoder_dual.autoencoder_dual import AutoencoderDual
 
 class EncoderLSTM(nn.Module):
-    def __init__(self, latent_channels=64, hidden_dim=256, layer_dim=1, num_outputs=9):
+    def __init__(self, latent_channels=64, hidden_dim=1024, layer_dim=2, num_outputs=9):
         super(EncoderLSTM, self).__init__()
         self.hidden_dim = hidden_dim
         self.layer_dim = layer_dim
@@ -28,9 +28,13 @@ class EncoderLSTM(nn.Module):
 
         # Regression head
         self.regressor = nn.Sequential(
-            nn.Linear(hidden_dim, 128),
-            nn.ReLU(),
-            nn.Linear(128, num_outputs) 
+            nn.Linear(256 * 2 * 2, 512),
+            nn.Dropout(0.3),
+            nn.ReLU(inplace=True),
+            nn.Linear(512, 256),
+            nn.Dropout(0.3),
+            nn.ReLU(inplace=True),
+            nn.Linear(256, num_outputs) # Output: 
         )
 
     def forward(self, x, h0=None, c0=None):
@@ -44,18 +48,18 @@ class EncoderLSTM(nn.Module):
 
         # Pass flattened pairs (batch*seq, 6, 256, 256) through CNN
         latents = self.encoder(pairs)
-        latents = self.bottleneck_encode(latents)
+        latents = self.bottleneck_encode(latents)   # [batch*seq, 64, 8, 8]
         features = self.spatial_reduction(latents)  # [batch*seq, 1024]
         lstm_input = features.view(b, s-1, -1)      # [batch, seq-1, features]
 
         if h0 is None or c0 is None:
-            h0 = torch.zeros(1*self.layer_dim, b, self.hidden_dim)
-            c0 = torch.zeros(1*self.layer_dim, b, self.hidden_dim)
+            h0 = torch.zeros(1*self.layer_dim, b, self.hidden_dim, device=x.device)
+            c0 = torch.zeros(1*self.layer_dim, b, self.hidden_dim, device=x.device)
 
         out, (hn, cn) = self.lstm(lstm_input, (h0, c0))
-        out = self.regressor(out[:, -1, :])  # Take last time step
+        out = self.regressor(out[:, :, :])  # Take last time step
 
-        rotation, translation = torch.tanh(out[:, :6]), out[:, 6:] 
+        rotation, translation = torch.tanh(out[:, :, :6]), out[:, :, 6:] 
         
-        return torch.cat((rotation, translation), dim=1), hn, cn
+        return torch.cat((rotation, translation), dim=2), hn, cn
     

@@ -2,6 +2,7 @@ import os
 from math import pi
 import torch
 import torch.optim as optim
+from torch.optim.lr_scheduler import ReduceLROnPlateau
 from torch.utils.data import DataLoader, random_split
 from torchvision.transforms import v2
 from encoder_lstm.encoder_lstm import EncoderLSTM
@@ -23,6 +24,8 @@ def train_encoder_lstm(model, train_dataloader, val_dataloader, scheduler: Seque
     # 2. Setup Loss and Optimizer
     criterion = SequentialLoss() # Custom loss that evaluates the cumulative trajectory error over a sequence of predicted transforms
     optimizer = optim.Adam(model.parameters(), lr=1e-3)
+
+    lr_scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=3, min_lr=1e-7)
 
     # 3. Create a folder to hold your saved models
     os.makedirs(save_dir, exist_ok=True)
@@ -76,14 +79,11 @@ def train_encoder_lstm(model, train_dataloader, val_dataloader, scheduler: Seque
 
             optimizer.zero_grad()
 
-            pred_transforms = []
             out9, hn, cn = model(frames)
-            pred_transforms.append(out9)
-            pred_transforms = torch.stack(pred_transforms, dim=1)
 
             # Compute loss between predicted and ground truth transforms
             # loss = criterion(pred_transform, gt_transform, rot_weight, trans_weight)
-            loss = criterion(pred_transforms, gt_transforms, rot_weight=rot_weight, trans_weight=trans_weight, mag_weight=mag_weight)
+            loss = criterion(out9, gt_transforms, rot_weight=rot_weight, trans_weight=trans_weight, mag_weight=mag_weight)
 
             # Backward pass and optimization step
             loss.backward()
@@ -148,7 +148,7 @@ def train_encoder_lstm(model, train_dataloader, val_dataloader, scheduler: Seque
             f"RotErr (deg): {avg_rot_error_deg:.2f}, "
             f"TransErr: {avg_trans_error:.4f}"
         )
-
+        lr_scheduler.step(avg_val_loss)
         with open(metrics_path, "a", encoding="utf-8") as f:
             f.write(
                 f"{epoch}\t{avg_val_loss:.6f}\t{avg_rot_error_deg:.4f}\t{avg_trans_error:.6f}\n"
@@ -179,7 +179,7 @@ if __name__ == "__main__":
     model = EncoderLSTM(latent_channels=64)
 
     # retrieve encoder parameters from autoencoder checkpoint
-    autoencoder_checkpoint = torch.load("checkpoints_dual/autoencoder_dual_epoch_15.pth", map_location="cpu")
+    autoencoder_checkpoint = torch.load("checkpoints_dual/autoencoder_dual_epoch_15.pth", map_location="cpu", weights_only=False)
     model_dict = model.state_dict()
     pretrained_dict = {k: v for k, v in autoencoder_checkpoint.items() if k in model_dict and ("encoder" in k or "bottleneck" in k)}
     model_dict.update(pretrained_dict)
