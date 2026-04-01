@@ -165,16 +165,16 @@ def train_encoder_lstm(model, train_dataloader, val_dataloader, scheduler: Seque
 
 
 if __name__ == "__main__":
-    MAX_SEQ_LENGTH = 5
-    dataset = ShortSeqTransformDataset(extracted_dir="../data/plains_data/", max_skip=3, seq_length=MAX_SEQ_LENGTH)
+    MAX_SEQ_LENGTH = 16
+    dataset = ShortSeqTransformDataset(extracted_dir="../data/plains_data/", max_skip=4, seq_length=MAX_SEQ_LENGTH)
     # dataset = FrameTransformDataset(extracted_dir="../data/plains_data/", max_skip=8)
     total_size = len(dataset)
     train_size = int(0.95 * total_size)
     val_size = total_size - train_size
     train_dataset, val_dataset = random_split(dataset, [train_size, val_size])
 
-    train_dataloader = DataLoader(train_dataset, batch_size=16, shuffle=True, num_workers=4, pin_memory=True)
-    val_dataloader = DataLoader(val_dataset, batch_size=16, shuffle=False, num_workers=4, pin_memory=True)
+    train_dataloader = DataLoader(train_dataset, batch_size=8, shuffle=True, num_workers=4, pin_memory=True)
+    val_dataloader = DataLoader(val_dataset, batch_size=8, shuffle=False, num_workers=4, pin_memory=True)
 
     model = EncoderLSTM(latent_channels=64)
 
@@ -208,4 +208,4 @@ if __name__ == "__main__":
 
     scheduler = SequenceLengthScheduler(schedule_config, MAX_SEQ_LENGTH)
 
-    train_encoder_lstm(model, train_dataloader, val_dataloader, num_epochs=30, save_every=5)
+    train_encoder_lstm(model, train_dataloader, val_dataloader, num_epochs=60, save_every=5)
