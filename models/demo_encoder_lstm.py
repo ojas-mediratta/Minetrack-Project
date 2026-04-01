@@ -32,7 +32,7 @@ def demo_encoder_lstm():
 
     # --- 2. create and load the model ---
     model = EncoderLSTM(latent_channels=64)
-    checkpoint_dir = "./checkpoints_mlp"
+    checkpoint_dir = "./checkpoints_lstm"
     if not os.path.isdir(checkpoint_dir):
         raise FileNotFoundError(f"Checkpoint directory does not exist: {checkpoint_dir}")
 
@@ -43,7 +43,7 @@ def demo_encoder_lstm():
         default=0,
     )
     # max_epoch = 60
-    checkpoint_path = os.path.join(checkpoint_dir, f"encoder_mlp_epoch_{max_epoch}.pth")
+    checkpoint_path = os.path.join(checkpoint_dir, f"encoder_lstm_epoch_{max_epoch}.pth")
     print(f"Using checkpoint: {checkpoint_path}")
     if os.path.exists(checkpoint_path):
         model.load_state_dict(torch.load(checkpoint_path, map_location="cpu"))
