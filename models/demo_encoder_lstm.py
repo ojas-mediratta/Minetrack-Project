@@ -33,6 +33,7 @@ def demo_encoder_lstm():
     # --- 2. create and load the model ---
     model = EncoderLSTM(latent_channels=64)
     checkpoint_dir = "./checkpoints_lstm"
+    checkpoint_dir = "./checkpoints_lstm"
     if not os.path.isdir(checkpoint_dir):
         raise FileNotFoundError(f"Checkpoint directory does not exist: {checkpoint_dir}")
 

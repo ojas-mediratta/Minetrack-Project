@@ -68,7 +68,9 @@ class SequentialLoss(nn.Module):
                 trans_loss = torch.norm(pred_pose[:3, 3] - gt_pose[:3, 3])
                 norm_pred = torch.norm(pred_pose[:3, 3])
                 norm_gt = torch.norm(gt_pose[:3, 3])
-                mag_loss = torch.abs(norm_pred - norm_gt)
+                norm_pred_rot = torch.norm(pred_pose[:3, :3] - torch.eye(3, device=pred_pose.device))
+                norm_gt_rot = torch.norm(gt_pose[:3, :3] - torch.eye(3, device=gt_pose.device))
+                mag_loss = torch.abs(norm_pred - norm_gt) + torch.abs(norm_pred_rot - norm_gt_rot)
                 total_loss += rot_loss * rot_weight + trans_loss * trans_weight + mag_loss * mag_weight
 
         total_loss /= (batch_size * seq_len)
