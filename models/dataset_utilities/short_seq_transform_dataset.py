@@ -59,7 +59,8 @@ class ShortSeqTransformDataset(Dataset):
                 continue
 
             run_samples = self._build_run_samples(image_paths, transforms_by_frame)
-            self.runs.append(run_samples)
+            if run_samples:
+                self.runs.append(run_samples)
         print(f"built dataset with {self.__len__()} samples of frame sequences with length {self.seq_length} and max_skip {self.max_skip}")
 
     def __len__(self):
@@ -103,9 +104,15 @@ class ShortSeqTransformDataset(Dataset):
 
     def _build_run_samples(self, image_paths, transforms_by_frame):
         run_samples = []
+        skipped_invalid_images = 0
 
         for i in range(len(image_paths) - 1):
-            frame_id = FrameTransformDataset._extract_frame_id(image_paths[i])
+            img_path = image_paths[i]
+            if not FrameTransformDataset._is_valid_image_file(img_path):
+                skipped_invalid_images += 1
+                continue
+
+            frame_id = FrameTransformDataset._extract_frame_id(img_path)
             if frame_id is None:
                 continue
 
@@ -122,7 +129,10 @@ class ShortSeqTransformDataset(Dataset):
 
             transform = FrameTransformDataset._create_transform(tf["x"], tf["y"], tf["z"], tf["yaw"], tf["pitch"])
 
-            run_samples.append((image_paths[i], transform))
+            run_samples.append((img_path, transform))
+
+        if skipped_invalid_images > 0:
+            print(f"Skipped {skipped_invalid_images} invalid image files while building ShortSeqTransformDataset samples.")
 
         return run_samples
 
