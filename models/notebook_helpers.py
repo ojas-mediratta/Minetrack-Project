@@ -215,6 +215,81 @@ def evaluate_encoder_mlp_sequence(model, frames_seq, transforms_seq, device=None
     return result
 
 
+def evaluate_encoder_lstm_sequence(model, frames_seq, transforms_seq, device=None, chunk_frames=64):
+    if device is None:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    model = model.to(device)
+    model.eval()
+
+    if frames_seq.dim() == 5:
+        frames_seq = frames_seq.squeeze(0)
+    if transforms_seq.dim() == 4:
+        transforms_seq = transforms_seq.squeeze(0)
+
+    gt_abs = [transforms_seq[i].cpu().numpy() for i in range(transforms_seq.size(0))]
+
+    if chunk_frames < 2:
+        raise ValueError("chunk_frames must be at least 2 for LSTM evaluation.")
+
+    pred_chunks = []
+    hidden_h = None
+    hidden_c = None
+    start = 0
+
+    with torch.no_grad():
+        while start < frames_seq.size(0) - 1:
+            end = min(start + chunk_frames, frames_seq.size(0))
+            frames_chunk = frames_seq[start:end].unsqueeze(0).to(device).float() / 255.0
+            pred_9d, hidden_h, hidden_c = model(frames_chunk, hidden_h, hidden_c)
+            pred_chunks.append(pred_9d.squeeze(0).cpu())
+
+            if hidden_h is not None:
+                hidden_h = hidden_h.detach()
+            if hidden_c is not None:
+                hidden_c = hidden_c.detach()
+
+            if end == frames_seq.size(0):
+                break
+            start = end - 1
+
+    pred_9d_full = torch.cat(pred_chunks, dim=0)
+    pred_se3 = GeometryUtils.representation_to_se3(pred_9d_full).cpu().numpy()
+
+    pred_abs = [gt_abs[0].copy()]
+    current_pose = gt_abs[0].copy()
+    for relative_pose in pred_se3:
+        current_pose = current_pose @ relative_pose
+        pred_abs.append(current_pose)
+
+    gt_abs_tensor = torch.tensor(np.array(gt_abs), dtype=torch.float32)
+    pred_abs_tensor = torch.tensor(np.array(pred_abs), dtype=torch.float32)
+    gt_yaw_deg = (GeometryUtils.se3_to_yaw(gt_abs_tensor).cpu().numpy() * 180.0) / np.pi
+    pred_yaw_deg = (GeometryUtils.se3_to_yaw(pred_abs_tensor).cpu().numpy() * 180.0) / np.pi
+
+    gt_coords = np.array([pose[:3, 3] for pose in gt_abs])
+    pred_coords = np.array([pose[:3, 3] for pose in pred_abs])
+    translation_error = np.linalg.norm(pred_coords - gt_coords, axis=1)
+
+    return {
+        "gt_abs": gt_abs,
+        "pred_abs": pred_abs,
+        "gt_coords": gt_coords,
+        "pred_coords": pred_coords,
+        "gt_yaw_deg": gt_yaw_deg,
+        "pred_yaw_deg": pred_yaw_deg,
+        "translation_error": translation_error,
+        "gt_df": _poses_to_dataframe(gt_abs),
+        "pred_df": _poses_to_dataframe(pred_abs),
+    }
+
+
+def evaluate_sequence_model(model, frames_seq, transforms_seq, device=None):
+    if hasattr(model, "lstm"):
+        return evaluate_encoder_lstm_sequence(model, frames_seq, transforms_seq, device=device)
+    return evaluate_encoder_mlp_sequence(model, frames_seq, transforms_seq, device=device)
+
+
 def plot_odometry_diagnostics(result, title_prefix="EncoderMLP"):
     fig, axes = plt.subplots(2, 2, figsize=(18, 10))
     axes = axes.ravel()

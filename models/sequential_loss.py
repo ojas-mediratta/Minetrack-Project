@@ -93,7 +93,6 @@ class SequentialLoss(nn.Module):
             pred_abs_poses[:, -1, :3, 3],
             gt_abs_poses[:, -1, :3, 3],
         )
-
         total_loss = (
             rot_weight * step_rot_loss
             + trans_weight * step_trans_loss
