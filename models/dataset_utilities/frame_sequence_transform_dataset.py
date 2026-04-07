@@ -36,7 +36,12 @@ class FrameSequenceTransformDataset(Dataset):
             # create SE3 transforms for each frame and build a list of (frame_path, transform) pairs for the entire sequence
 
             frame_sequence = []
+            skipped_invalid_images = 0
             for img_path in image_paths:
+                if not self._is_valid_image_file(img_path):
+                    skipped_invalid_images += 1
+                    continue
+
                 frame_name = os.path.basename(img_path)
                 frame_id = self._extract_frame_id(frame_name)
                 # strip out first frame since it can be degenerate from capture
@@ -58,7 +63,10 @@ class FrameSequenceTransformDataset(Dataset):
                     transform_data["pitch"]
                 )
                 frame_sequence.append((img_path, transform))
-            self.samples.append(frame_sequence) # Each sample is a list of (frame_path, transform) pairs representing the entire sequence of frames in a run
+            if skipped_invalid_images > 0:
+                print(f"Skipped {skipped_invalid_images} invalid image files while building a frame sequence.")
+            if frame_sequence:
+                self.samples.append(frame_sequence) # Each sample is a list of (frame_path, transform) pairs representing the entire sequence of frames in a run
         print(f"Built {len(self.samples)} frame sequences.")
     
     def __len__(self):
@@ -89,6 +97,10 @@ class FrameSequenceTransformDataset(Dataset):
         if match is None:
             return None
         return int(match.group(1))
+
+    @staticmethod
+    def _is_valid_image_file(img_path):
+        return os.path.isfile(img_path) and os.path.getsize(img_path) > 0
 
     def _load_transforms_by_frame(self, jsonl_path):
         transforms_by_frame = {}

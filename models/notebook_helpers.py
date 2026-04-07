@@ -10,6 +10,7 @@ import pandas as pd
 import torch
 from torch.utils.data import DataLoader, random_split
 
+from metrics import compose_relative_poses, evaluate_odometry_sequence
 from utils import GeometryUtils
 
 
@@ -207,32 +208,11 @@ def evaluate_encoder_mlp_sequence(model, frames_seq, transforms_seq, device=None
             pred_se3 = GeometryUtils.representation_to_se3(pred_9d)[0].cpu().numpy()
             pred_rel.append(pred_se3)
 
-    pred_abs = [gt_abs[0].copy()]
-    current_pose = gt_abs[0].copy()
-    for relative_pose in pred_rel:
-        current_pose = current_pose @ relative_pose
-        pred_abs.append(current_pose)
-
-    gt_abs_tensor = torch.tensor(np.array(gt_abs), dtype=torch.float32)
-    pred_abs_tensor = torch.tensor(np.array(pred_abs), dtype=torch.float32)
-    gt_yaw_deg = (GeometryUtils.se3_to_yaw(gt_abs_tensor).cpu().numpy() * 180.0) / np.pi
-    pred_yaw_deg = (GeometryUtils.se3_to_yaw(pred_abs_tensor).cpu().numpy() * 180.0) / np.pi
-
-    gt_coords = np.array([pose[:3, 3] for pose in gt_abs])
-    pred_coords = np.array([pose[:3, 3] for pose in pred_abs])
-    translation_error = np.linalg.norm(pred_coords - gt_coords, axis=1)
-
-    return {
-        "gt_abs": gt_abs,
-        "pred_abs": pred_abs,
-        "gt_coords": gt_coords,
-        "pred_coords": pred_coords,
-        "gt_yaw_deg": gt_yaw_deg,
-        "pred_yaw_deg": pred_yaw_deg,
-        "translation_error": translation_error,
-        "gt_df": _poses_to_dataframe(gt_abs),
-        "pred_df": _poses_to_dataframe(pred_abs),
-    }
+    pred_abs = compose_relative_poses(pred_rel, start_pose=gt_abs[0])
+    result = evaluate_odometry_sequence(gt_abs, pred_abs)
+    result["gt_df"] = _poses_to_dataframe(result["gt_abs"])
+    result["pred_df"] = _poses_to_dataframe(result["pred_abs"])
+    return result
 
 
 def evaluate_encoder_lstm_sequence(model, frames_seq, transforms_seq, device=None, chunk_frames=64):
@@ -311,7 +291,8 @@ def evaluate_sequence_model(model, frames_seq, transforms_seq, device=None):
 
 
 def plot_odometry_diagnostics(result, title_prefix="EncoderMLP"):
-    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+    fig, axes = plt.subplots(2, 2, figsize=(18, 10))
+    axes = axes.ravel()
 
     axes[0].plot(result["gt_coords"][:, 0], result["gt_coords"][:, 2], "-o", label="Ground Truth")
     axes[0].plot(result["pred_coords"][:, 0], result["pred_coords"][:, 2], "-x", label="Predicted")
@@ -335,6 +316,17 @@ def plot_odometry_diagnostics(result, title_prefix="EncoderMLP"):
     axes[2].set_xlabel("Frame Index")
     axes[2].set_ylabel("Euclidean Error")
     axes[2].grid(alpha=0.3)
+
+    axes[3].plot(result["gt_cumulative_distance"], "-o", label="Ground Truth")
+    axes[3].plot(result["pred_cumulative_distance"], "-x", label="Predicted")
+    axes[3].set_title(
+        f"{title_prefix}: Cumulative Distance\n"
+        f"Endpoint={result['endpoint_error']:.2f}, PathRatio={result['path_length_ratio']:.3f}"
+    )
+    axes[3].set_xlabel("Frame Index")
+    axes[3].set_ylabel("Distance")
+    axes[3].grid(alpha=0.3)
+    axes[3].legend()
 
     plt.tight_layout()
     plt.show()

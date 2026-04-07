@@ -3,6 +3,7 @@ import torch.nn as nn
 import torch.optim as optim
 import os
 import math
+import csv
 from encoder_mlp.encoder_mlp import EncoderMLP
 from dataset_utilities.short_seq_transform_dataset import ShortSeqTransformDataset
 from dataset_utilities.frame_transform_dataset import FrameTransformDataset
@@ -50,6 +51,22 @@ def load_dual_encoder_weights(model, checkpoint_path, map_location="cpu"):
     return sorted(pretrained_state.keys())
 
 
+def write_history_csv(history, csv_path):
+    if not history or not history.get("epoch"):
+        return
+
+    fieldnames = list(history.keys())
+    rows = [
+        {field: history[field][index] for field in fieldnames}
+        for index in range(len(history["epoch"]))
+    ]
+
+    with open(csv_path, "w", encoding="utf-8", newline="") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: SequenceLengthScheduler, num_epochs=50, save_every=5, save_dir="checkpoints_mlp"):
     # 1. Setup Device (Automatically use your GPU if available)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -86,13 +103,17 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
     if not os.path.exists(metrics_path):
         with open(metrics_path, "w", encoding="utf-8") as f:
             f.write("epoch\tval_loss\trot_err_deg\ttrans_err\n")
+    history_csv_path = os.path.join(save_dir, "training_history.csv")
 
     # 4. The Main Loop
     history = {
         "epoch": [],
         "train_loss": [],
         "val_loss": [],
+        "val_rot_error_deg": [],
+        "val_trans_error": [],
         "sequence_length": [],
+        "learning_rate": [],
     }
 
     # Weighting of rotation vs translation loss, derived from dataset variance.
@@ -100,119 +121,123 @@ def train_encoder_mlp(model, train_dataloader, val_dataloader, scheduler: Sequen
     trans_weight = 474
     mag_weight = 300
 
-    for epoch in range(1, num_epochs + 1):
-        model.train()
-        running_loss = 0.0
-        schedule_mode = scheduler.get_mode(epoch) if scheduler is not None else None
+    try:
+        for epoch in range(1, num_epochs + 1):
+            model.train()
+            running_loss = 0.0
+            schedule_mode = scheduler.get_mode(epoch) if scheduler is not None else None
 
-        for batch_idx, (frames, gt_transforms) in enumerate(train_dataloader):
-            if scheduler is not None:
-                seq_length = scheduler.get_length(epoch)
-            else:
-                seq_length = frames.size(1)
+            for batch_idx, (frames, gt_transforms) in enumerate(train_dataloader):
+                if scheduler is not None:
+                    seq_length = scheduler.get_length(epoch)
+                else:
+                    seq_length = frames.size(1)
 
-            frames_sliced = frames[:, :seq_length]
-            gt_transforms_sliced = gt_transforms[:, :seq_length - 1]
-            frames = frames_sliced.to(device, non_blocking=True).float() / 255.0
-            gt_transforms = gt_transforms_sliced.to(device, non_blocking=True).float()
+                frames_sliced = frames[:, :seq_length]
+                gt_transforms_sliced = gt_transforms[:, :seq_length - 1]
+                frames = frames_sliced.to(device, non_blocking=True).float() / 255.0
+                gt_transforms = gt_transforms_sliced.to(device, non_blocking=True).float()
 
-            optimizer.zero_grad()
-
-            pred_transforms = []
-            for i in range(frames.size(1) - 1): # frames shape: [Batch, Seq_len, 3, H, W]
-                imgs = frames[:, i:i+2] # Get the pair of frames for this step, shape: [Batch, 2, 3, H, W]
-                # imgs = train_augmentations(imgs) # apply augmentations to the pair of frames together to maintain consistency
-                img1 = imgs[:, 0]   # [Batch, 3, H, W]
-                img2 = imgs[:, 1] # [Batch, 3, H, W]
-                out9 = model(img1, img2) # [Batch, 9]
-                pred_transforms.append(out9)
-            pred_transforms = torch.stack(pred_transforms, dim=1)
-
-            # Compute loss between predicted and ground truth transforms
-            # loss = criterion(pred_transform, gt_transform, rot_weight, trans_weight)
-            loss = criterion(pred_transforms, gt_transforms, rot_weight=rot_weight, trans_weight=trans_weight, mag_weight=mag_weight)
-
-            # Backward pass and optimization step
-            loss.backward()
-            optimizer.step()
-
-            running_loss += loss.item()
-
-            if batch_idx % 50 == 0:
-                print(f"Epoch [{epoch}/{num_epochs}], Batch [{batch_idx}/{len(train_dataloader)}], Loss: {loss.item():.6f}")
-
-        avg_loss = running_loss / len(train_dataloader)
-        print(f"Epoch [{epoch}/{num_epochs}] - Loss: {avg_loss:.4f}")
-
-        if epoch % save_every == 0:
-            checkpoint_path = os.path.join(save_dir, f"encoder_mlp_epoch_{epoch}.pth")
-            torch.save(model.state_dict(), checkpoint_path)
-            print(f"Saved checkpoint: {checkpoint_path}")
-
-        model.eval()
-        val_loss = 0.0
-        val_rot_error_deg = 0.0
-        val_trans_error = 0.0
-        val_seq_length = None
-        if scheduler is not None:
-            val_seq_length = scheduler.max_seq_length if schedule_mode == "random" else schedule_mode
-
-        with torch.no_grad():
-            for frames, gt_transforms in val_dataloader:
-                if val_seq_length is not None:
-                    frames = frames[:, :val_seq_length]
-                    gt_transforms = gt_transforms[:, :val_seq_length - 1]
-
-                frames = frames.to(device, non_blocking=True).float() / 255.0
-                gt_transforms = gt_transforms.to(device, non_blocking=True).float()
+                optimizer.zero_grad()
 
                 pred_transforms = []
-                for i in range(frames.size(1) - 1):
-                    img1 = frames[:, i]
-                    img2 = frames[:, i + 1]
-                    out9 = model(img1, img2)
+                for i in range(frames.size(1) - 1): # frames shape: [Batch, Seq_len, 3, H, W]
+                    imgs = frames[:, i:i+2] # Get the pair of frames for this step, shape: [Batch, 2, 3, H, W]
+                    # imgs = train_augmentations(imgs) # apply augmentations to the pair of frames together to maintain consistency
+                    img1 = imgs[:, 0]   # [Batch, 3, H, W]
+                    img2 = imgs[:, 1] # [Batch, 3, H, W]
+                    out9 = model(img1, img2) # [Batch, 9]
                     pred_transforms.append(out9)
-                pred_transforms = torch.stack(pred_transforms, dim=1) # [Batch, Seq_len-1, 9]
-                loss = criterion(pred_transforms, gt_transforms, rot_weight, trans_weight, mag_weight)
-                val_loss += loss.item()
+                pred_transforms = torch.stack(pred_transforms, dim=1)
 
-                pred_se3 = GeometryUtils.representation_to_se3(pred_transforms.view(-1, 9))
-                gt_se3 = gt_transforms.view(-1, 4, 4)
+                loss = criterion(pred_transforms, gt_transforms, rot_weight=rot_weight, trans_weight=trans_weight, mag_weight=mag_weight)
 
-                rot_err_rad = GeometryUtils.geodesic_loss(
-                    pred_se3[:, :3, :3],
-                    gt_se3[:, :3, :3],
-                )
-                trans_err = torch.norm(
-                    pred_se3[:, :3, 3] - gt_se3[:, :3, 3],
-                    dim=1,
-                )
+                loss.backward()
+                optimizer.step()
 
-                mean_rot_deg = (rot_err_rad.mean().item() * 180.0) / math.pi
-                mean_trans = trans_err.mean().item()
-                val_rot_error_deg += mean_rot_deg
-                val_trans_error += mean_trans
+                running_loss += loss.item()
 
-        avg_val_loss = val_loss / len(val_dataloader)
-        avg_rot_error_deg = val_rot_error_deg / len(val_dataloader)
-        avg_trans_error = val_trans_error / len(val_dataloader)
-        print(
-            f"Validation Loss: {avg_val_loss:.4f}, "
-            f"RotErr (deg): {avg_rot_error_deg:.2f}, "
-            f"TransErr: {avg_trans_error:.4f}"
-        )
-        lr_scheduler.step(avg_val_loss)
-        with open(metrics_path, "a", encoding="utf-8") as f:
-            f.write(
-                f"{epoch}\t{avg_val_loss:.6f}\t{avg_rot_error_deg:.4f}\t{avg_trans_error:.6f}\n"
+                if batch_idx % 50 == 0:
+                    print(f"Epoch [{epoch}/{num_epochs}], Batch [{batch_idx}/{len(train_dataloader)}], Loss: {loss.item():.6f}")
+
+            avg_loss = running_loss / len(train_dataloader)
+            print(f"Epoch [{epoch}/{num_epochs}] - Loss: {avg_loss:.4f}")
+
+            if epoch % save_every == 0:
+                checkpoint_path = os.path.join(save_dir, f"encoder_mlp_epoch_{epoch}.pth")
+                torch.save(model.state_dict(), checkpoint_path)
+                print(f"Saved checkpoint: {checkpoint_path}")
+
+            model.eval()
+            val_loss = 0.0
+            val_rot_error_deg = 0.0
+            val_trans_error = 0.0
+            val_seq_length = None
+            if scheduler is not None:
+                val_seq_length = scheduler.max_seq_length if schedule_mode == "random" else schedule_mode
+
+            with torch.no_grad():
+                for frames, gt_transforms in val_dataloader:
+                    if val_seq_length is not None:
+                        frames = frames[:, :val_seq_length]
+                        gt_transforms = gt_transforms[:, :val_seq_length - 1]
+
+                    frames = frames.to(device, non_blocking=True).float() / 255.0
+                    gt_transforms = gt_transforms.to(device, non_blocking=True).float()
+
+                    pred_transforms = []
+                    for i in range(frames.size(1) - 1):
+                        img1 = frames[:, i]
+                        img2 = frames[:, i + 1]
+                        out9 = model(img1, img2)
+                        pred_transforms.append(out9)
+                    pred_transforms = torch.stack(pred_transforms, dim=1) # [Batch, Seq_len-1, 9]
+                    loss = criterion(pred_transforms, gt_transforms, rot_weight, trans_weight, mag_weight)
+                    val_loss += loss.item()
+
+                    pred_se3 = GeometryUtils.representation_to_se3(pred_transforms.view(-1, 9))
+                    gt_se3 = gt_transforms.view(-1, 4, 4)
+
+                    rot_err_rad = GeometryUtils.geodesic_loss(
+                        pred_se3[:, :3, :3],
+                        gt_se3[:, :3, :3],
+                    )
+                    trans_err = torch.norm(
+                        pred_se3[:, :3, 3] - gt_se3[:, :3, 3],
+                        dim=1,
+                    )
+
+                    mean_rot_deg = (rot_err_rad.mean().item() * 180.0) / math.pi
+                    mean_trans = trans_err.mean().item()
+                    val_rot_error_deg += mean_rot_deg
+                    val_trans_error += mean_trans
+
+            avg_val_loss = val_loss / len(val_dataloader)
+            avg_rot_error_deg = val_rot_error_deg / len(val_dataloader)
+            avg_trans_error = val_trans_error / len(val_dataloader)
+            print(
+                f"Validation Loss: {avg_val_loss:.4f}, "
+                f"RotErr (deg): {avg_rot_error_deg:.2f}, "
+                f"TransErr: {avg_trans_error:.4f}"
             )
+            lr_scheduler.step(avg_val_loss)
+            with open(metrics_path, "a", encoding="utf-8") as f:
+                f.write(
+                    f"{epoch}\t{avg_val_loss:.6f}\t{avg_rot_error_deg:.4f}\t{avg_trans_error:.6f}\n"
+                )
 
-        history["epoch"].append(epoch)
-        history["train_loss"].append(avg_loss)
-        history["val_loss"].append(avg_val_loss)
-        history["sequence_length"].append(
-            scheduler.max_seq_length if schedule_mode == "random" else schedule_mode
-        )
+            history["epoch"].append(epoch)
+            history["train_loss"].append(avg_loss)
+            history["val_loss"].append(avg_val_loss)
+            history["val_rot_error_deg"].append(avg_rot_error_deg)
+            history["val_trans_error"].append(avg_trans_error)
+            history["sequence_length"].append(
+                scheduler.max_seq_length if schedule_mode == "random" else schedule_mode
+            )
+            history["learning_rate"].append(optimizer.param_groups[0]["lr"])
+            write_history_csv(history, history_csv_path)
+    except KeyboardInterrupt:
+        print("Training interrupted. Returning partial history collected so far.")
 
     return history
 

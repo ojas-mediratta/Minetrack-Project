@@ -36,7 +36,8 @@ class FrameTransformDataset(Dataset):
                 continue
 
             run_samples = self._build_run_samples(image_paths, transforms_by_frame)
-            self.runs.append(run_samples)
+            if run_samples:
+                self.runs.append(run_samples)
 
     def __len__(self):
         return sum(len(run) for run in self.runs) - self.max_skip * len(self.runs) # we subtract max_skip from each run since we can't use the last max_skip frames of each run due to lack of future transforms for those frames
@@ -68,9 +69,15 @@ class FrameTransformDataset(Dataset):
 
     def _build_run_samples(self, image_paths, transforms_by_frame):
         run_samples = []
+        skipped_invalid_images = 0
 
         for i in range(len(image_paths) - 1):
-            frame_id = self._extract_frame_id(image_paths[i])
+            img_path = image_paths[i]
+            if not self._is_valid_image_file(img_path):
+                skipped_invalid_images += 1
+                continue
+
+            frame_id = self._extract_frame_id(img_path)
             if frame_id is None:
                 continue
 
@@ -87,9 +94,16 @@ class FrameTransformDataset(Dataset):
 
             transform = self._create_transform(tf["x"], tf["y"], tf["z"], tf["yaw"], tf["pitch"])
 
-            run_samples.append((image_paths[i], transform))
+            run_samples.append((img_path, transform))
+
+        if skipped_invalid_images > 0:
+            print(f"Skipped {skipped_invalid_images} invalid image files while building FrameTransformDataset samples.")
 
         return run_samples
+
+    @staticmethod
+    def _is_valid_image_file(img_path):
+        return os.path.isfile(img_path) and os.path.getsize(img_path) > 0
 
     @staticmethod
     def _extract_frame_id(image_path):
