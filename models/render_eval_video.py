@@ -143,6 +143,7 @@ def render_side_by_side_video(
     left_width: int = 640,
     right_width: int = 960,
     canvas_height: int = 720,
+    mirror_gameplay: bool = False,
 ):
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     video_writer = cv2.VideoWriter(output_path, fourcc, fps, (left_width + right_width, canvas_height))
@@ -160,6 +161,8 @@ def render_side_by_side_video(
                 raise ValueError(f"Failed to read image while rendering video: {img_path}")
 
             left_panel = cv2.resize(frame_bgr, (left_width, canvas_height), interpolation=cv2.INTER_AREA)
+            if mirror_gameplay:
+                left_panel = cv2.flip(left_panel, 1)
             right_panel = render_matplotlib_panel(
                 gt_coords=gt_coords,
                 pred_coords=pred_coords,
@@ -209,6 +212,7 @@ def main():
     parser.add_argument("--left-width", type=int, default=640)
     parser.add_argument("--right-width", type=int, default=900)
     parser.add_argument("--canvas-height", type=int, default=640)
+    parser.add_argument("--mirror-gameplay", action="store_true", help="Horizontally mirror only the gameplay panel in the rendered video.")
     args = parser.parse_args()
 
     checkpoint_path = args.checkpoint_path
@@ -249,6 +253,7 @@ def main():
         left_width=args.left_width,
         right_width=args.right_width,
         canvas_height=args.canvas_height,
+        mirror_gameplay=args.mirror_gameplay,
     )
 
     print("Done.")
