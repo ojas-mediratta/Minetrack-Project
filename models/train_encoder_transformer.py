@@ -66,9 +66,10 @@ def write_history_csv(history, csv_path):
         writer.writerows(rows)
 
 
-def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler: SequenceLengthScheduler, num_epochs=50, save_every=5, save_dir="checkpoints_transformer"):
+def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler: SequenceLengthScheduler = None, num_epochs=50, save_every=5, save_dir="checkpoints_transformer"):
     # 1. Setup Device (Automatically use your GPU if available)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device("mps" if torch.backends.mps.is_available() else device)
     model = model.to(device)
     print(f"Training on device: {device}")
 
@@ -140,10 +141,10 @@ def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler
                 optimizer.zero_grad()
 
                 # Output model predictions
-                out9 = model(frames)
+                pred_transforms = model(frames)
 
                 # Compute loss between predicted and ground truth transforms
-                loss = criterion(out9, gt_transforms, rot_weight=rot_weight, trans_weight=trans_weight, mag_weight=mag_weight)
+                loss = criterion(pred_transforms, gt_transforms, rot_weight=rot_weight, trans_weight=trans_weight, mag_weight=mag_weight)
 
                 # Backward pass and optimization step
                 loss.backward()
@@ -158,7 +159,7 @@ def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler
             print(f"Epoch [{epoch}/{num_epochs}] - Loss: {avg_loss:.4f}")
 
             if epoch % save_every == 0:
-                checkpoint_path = os.path.join(save_dir, f"encoder_mlp_epoch_{epoch}.pth")
+                checkpoint_path = os.path.join(save_dir, f"encoder_transformer_epoch_{epoch}.pth")
                 torch.save(model.state_dict(), checkpoint_path)
                 print(f"Saved checkpoint: {checkpoint_path}")
 
@@ -179,12 +180,12 @@ def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler
                     frames = frames.to(device, non_blocking=True).float() / 255.0
                     gt_transforms = gt_transforms.to(device, non_blocking=True).float()
 
-                    pred_transforms,_,_ = model(frames)
+                    pred_transforms = model(frames)
                     loss = criterion(pred_transforms, gt_transforms, rot_weight, trans_weight, mag_weight)
                     val_loss += loss.item()
 
-                    pred_se3 = GeometryUtils.representation_to_se3(pred_transforms.view(-1, 9))
-                    gt_se3 = gt_transforms.view(-1, 4, 4)
+                    pred_se3 = GeometryUtils.representation_to_se3(pred_transforms.reshape(-1, 9))
+                    gt_se3 = gt_transforms.reshape(-1, 4, 4)
 
                     rot_err_rad = GeometryUtils.geodesic_loss(
                         pred_se3[:, :3, :3],
@@ -238,8 +239,8 @@ if __name__ == "__main__":
     val_size = total_size - train_size
     train_dataset, val_dataset = random_split(dataset, [train_size, val_size])
 
-    train_dataloader = DataLoader(train_dataset, batch_size=16, shuffle=True, num_workers=4, pin_memory=True)
-    val_dataloader = DataLoader(val_dataset, batch_size=16, shuffle=False, num_workers=4, pin_memory=True)
+    train_dataloader = DataLoader(train_dataset, batch_size=16, shuffle=True, num_workers=8, pin_memory=True)
+    val_dataloader = DataLoader(val_dataset, batch_size=16, shuffle=False, num_workers=8, pin_memory=True)
 
     model = EncoderTransformer(latent_channels=64, num_layers=6, nhead=8, dim_feedforward=2048, dropout=0.3, max_seq_len=MAX_SEQ_LENGTH)
 
@@ -250,12 +251,12 @@ if __name__ == "__main__":
     model_dict.update(pretrained_dict)
     model.load_state_dict(model_dict)
 
-    # schedule_config = {
-    #     1: 2,
-    #     25: 3,
-    #     40: 4,
-    # }
+    schedule_config = {
+        1: 5,
+        # 25: 3,
+        # 40: 4,
+    }
 
-    # scheduler = SequenceLengthScheduler(schedule_config, MAX_SEQ_LENGTH)
+    scheduler = SequenceLengthScheduler(schedule_config, MAX_SEQ_LENGTH)
 
     train_encoder_transformer(model, train_dataloader, val_dataloader, num_epochs=30, save_every=5)
