@@ -5,7 +5,7 @@ from autoencoder_dual.autoencoder_dual import AutoencoderDual
 class EncoderTransformer(nn.Module):
     def __init__(self, 
                 latent_channels=64,
-                num_layers=6, 
+                num_layers=3, 
                 nhead=8, 
                 dim_feedforward=2048, 
                 dropout=0.3, 
@@ -45,7 +45,7 @@ class EncoderTransformer(nn.Module):
             nn.Linear(256, num_outputs) # Output: 
         )
 
-    def forward(self, x, h0=None, c0=None):
+    def forward(self, x):
         # x is [batch, seq_length, 3, 256, 256]
         # Each time you want to encode pairs of images separately
         b, s, _, h, w = x.shape
@@ -56,10 +56,16 @@ class EncoderTransformer(nn.Module):
 
         # Pass flattened pairs (batch*seq, 6, 256, 256) through CNN
         latents = self.encoder(pairs)
-        latents = self.bottleneck_encode(latents)           # [batch*seq, 64, 8, 8]
-        features = self.spatial_reduction(latents)          # [batch*seq, 1024]
-        t_input = features.view(b, s-1, -1)                 # [batch, seq-1, features] <- Adds temporal features
-        t_input = t_input + self.pos_embedding[:,:s-1,:]    # Adds positional info 
+        latents = self.bottleneck_encode(latents)           # [batch*(seq-1), 64, 8, 8]
+        features = self.spatial_reduction(latents)          # [batch*(seq-1), 256, 2, 2]
+        features = torch.flatten(features, start_dim=1)     # [batch*(seq-1), 1024]
+        t_input = features.view(b, s-1, -1)               # [batch, seq-1, 1024]
+        if t_input.size(1) > self.pos_embedding.size(1):
+            raise ValueError(
+                f"Sequence too long: got {t_input.size(1)} tokens, "
+                f"but max_seq_len={self.pos_embedding.size(1)}"
+            )
+        t_input = t_input + self.pos_embedding[:, :t_input.size(1), :]
 
         t_out = self.transformer_encoder(t_input)
         out = self.regressor(t_out)  # Take last time step

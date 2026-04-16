@@ -64,8 +64,8 @@ class SequentialLoss(nn.Module):
     ):
         batch_size, seq_len, _ = pred_transforms_9d.shape
 
-        pred_transforms_se3 = GeometryUtils.representation_to_se3(pred_transforms_9d.view(-1, 9))
-        pred_transforms_se3 = pred_transforms_se3.view(batch_size, seq_len, 4, 4)
+        pred_transforms_se3 = GeometryUtils.representation_to_se3(pred_transforms_9d.reshape(-1, 9))
+        pred_transforms_se3 = pred_transforms_se3.reshape(batch_size, seq_len, 4, 4)
         gt_transforms_se3 = gt_transforms_se3.to(pred_transforms_se3.device)
 
         step_rot_loss = GeometryUtils.geodesic_loss(
@@ -73,8 +73,8 @@ class SequentialLoss(nn.Module):
             gt_transforms_se3[:, :, :3, :3].reshape(-1, 3, 3),
         ).mean()
         step_trans_loss = F.smooth_l1_loss(
-            pred_transforms_se3[:, :, :3, 3],
-            gt_transforms_se3[:, :, :3, 3],
+            pred_transforms_se3[:, :, :3, 3].contiguous(),
+            gt_transforms_se3[:, :, :3, 3].contiguous(),
         )
 
         pred_abs_poses = self._compose_prefix_poses(pred_transforms_se3)
@@ -90,8 +90,8 @@ class SequentialLoss(nn.Module):
             torch.cumsum(torch.norm(gt_transforms_se3[:, :, :3, 3], dim=-1), dim=1),
         )
         endpoint_loss = F.smooth_l1_loss(
-            pred_abs_poses[:, -1, :3, 3],
-            gt_abs_poses[:, -1, :3, 3],
+            pred_abs_poses[:, -1, :3, 3].contiguous(),
+            gt_abs_poses[:, -1, :3, 3].contiguous(),
         )
         total_loss = (
             rot_weight * step_rot_loss
