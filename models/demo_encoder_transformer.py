@@ -31,7 +31,7 @@ def demo_encoder_transformer():
     loader = DataLoader(dataset, batch_size=1, shuffle=False)
 
     # --- 2. create and load the model ---
-    model = EncoderTransformer(latent_channels=64, max_seq_len=400)
+    model = EncoderTransformer(latent_channels=32, num_layers=3, nhead=4, max_seq_len=16)
     checkpoint_dir = "./checkpoints_transformer"
     checkpoint_dir = "./checkpoints_transformer"
     if not os.path.isdir(checkpoint_dir):
@@ -44,11 +44,11 @@ def demo_encoder_transformer():
     #     default=0,
     # )
     # max_epoch = 60
-    max_epoch = 10
+    max_epoch = 40
     checkpoint_path = os.path.join(checkpoint_dir, f"encoder_transformer_epoch_{max_epoch}.pth")
     print(f"Using checkpoint: {checkpoint_path}")
     if os.path.exists(checkpoint_path):
-        # model.load_state_dict(torch.load(checkpoint_path, map_location="cpu"))
+        model.load_state_dict(torch.load(checkpoint_path, map_location="cpu"))
         print(f"Loaded weights from {checkpoint_path}")
     else:
         print(f"No checkpoint found at {checkpoint_path}, exiting.")
@@ -58,41 +58,46 @@ def demo_encoder_transformer():
     model = model.to(device)
     model.eval()
 
-    # --- 3. run a single sequence ---
-    seq_num = 0  # Change this index to visualize a different sequence from the dataset
+    # 
+    # --- 3. run sequence in chunks of 4 ---
+    seq_num = 3
+    window_size = 16
+    step_size = window_size - 1 # Move by 3 to cover all pairs without gaps
+
     with torch.no_grad():
         for batch_idx, (frames_seq, transforms_seq) in enumerate(loader):
             if batch_idx != seq_num:
                 continue
-            # frames_seq: [1, seq_len, 3, 256, 256]
-            # transforms_seq: [1, seq_len, 4, 4]
-            frames_seq = frames_seq.squeeze(0)  # [seq_len, 3, 256, 256]
-            transforms_seq = transforms_seq.squeeze(0)  # [seq_len, 4, 4]
-            seq_len = frames_seq.size(0)
+            
+            frames_seq = frames_seq.squeeze(0)  # [total_len, 3, 256, 256]
+            transforms_seq = transforms_seq.squeeze(0)  # [total_len, 4, 4]
+            total_len = frames_seq.size(0)
 
-            # collect ground truth absolute poses
-            gt_abs = [transforms_seq[i].cpu().numpy() for i in range(seq_len)]
+            gt_abs = [transforms_seq[i].cpu().numpy() for i in range(total_len)]
+            all_pred_rel = []
 
-            rel = model(frames_seq.unsqueeze(0).to(device).float() / 255.0)  
-            se3 = GeometryUtils.representation_to_se3(rel.squeeze(0)) # [seq_len-1, 4, 4]
-            pred_rel = [se3[i].cpu().numpy() for i in range(seq_len-1)]
-        
-            # cv2.destroyAllWindows()
+            # Process the trajectory in windows of 4
+            for start_idx in range(0, total_len - window_size + 1, step_size):
+                # Extract the window: [4, 3, 256, 256]
+                window_frames = frames_seq[start_idx : start_idx + window_size]
+                
+                # Normalize and move to device
+                window_input = window_frames.unsqueeze(0).to(device).float() / 255.0
+                
+                # Forward pass: returns [1, 3, 9]
+                rel_out = model(window_input)
+                
+                # Convert 9D to SE(3): [3, 4, 4]
+                se3_window = GeometryUtils.representation_to_se3(rel_out.squeeze(0))
+                
+                for i in range(se3_window.size(0)):
+                    all_pred_rel.append(se3_window[i].cpu().numpy())
 
-            # print the first relative transform pair for sanity
-            if len(pred_rel) > 0:
-                print("First predicted relative transform (4x4):")
-                print(pred_rel[0])
-                print("First ground-truth relative transform (4x4):")
-                gt_rel0 = np.linalg.inv(gt_abs[0]) @ gt_abs[1] if seq_len > 1 else None
-                if gt_rel0 is not None:
-                    print(gt_rel0)
-
-            # chain predicted transforms to form an absolute trajectory
+            # Chain predicted transforms starting from first GT pose
             pred_abs = []
-            current_pred = gt_abs[0].copy()  # start from the first GT pose
+            current_pred = gt_abs[0].copy()
             pred_abs.append(current_pred)
-            for r in pred_rel:
+            for r in all_pred_rel:
                 current_pred = current_pred @ r
                 pred_abs.append(current_pred)
 

@@ -12,8 +12,9 @@ except ModuleNotFoundError:
     from utils import SequenceLengthScheduler, GeometryUtils
 from sequential_loss import SequentialLoss
 from torch.utils.data import DataLoader, random_split
-from torch.optim.lr_scheduler import ReduceLROnPlateau
+from torch.optim.lr_scheduler import LinearLR
 from torchvision.transforms import v2
+from torch.amp import GradScaler
 
 
 def find_latest_checkpoint(checkpoint_dir, prefix):
@@ -75,9 +76,11 @@ def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler
 
     # 2. Setup Loss and Optimizer
     criterion = SequentialLoss() # Custom loss that evaluates the cumulative trajectory error over a sequence of predicted transforms
-    optimizer = optim.Adam(model.parameters(), lr=1e-3)
+    optimizer = optim.Adam(model.parameters(), lr=1e-5)
 
-    lr_scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=3, min_lr=1e-7)
+    lr_scheduler = LinearLR(optimizer, start_factor=0.05, end_factor=1.0, total_iters=10)
+
+    # scaler = GradScaler()
 
     # 3. Create a folder to hold your saved models
     os.makedirs(save_dir, exist_ok=True)
@@ -98,7 +101,7 @@ def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler
 
     # Minimal metrics logging (one line per epoch)
     metrics_dir = "metrics"
-    metrics_path = os.path.join(metrics_dir, "encoder_mlp_val_metrics.txt")
+    metrics_path = os.path.join(metrics_dir, "encoder_transformer_val_metrics.txt")
     os.makedirs(metrics_dir, exist_ok=True)
     if not os.path.exists(metrics_path):
         with open(metrics_path, "w", encoding="utf-8") as f:
@@ -140,6 +143,8 @@ def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler
 
                 optimizer.zero_grad()
 
+                # with torch.amp.autocast(device_type=device.type):
+
                 # Output model predictions
                 pred_transforms = model(frames)
 
@@ -149,6 +154,9 @@ def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler
                 # Backward pass and optimization step
                 loss.backward()
                 optimizer.step()
+                # scaler.scale(loss).backward()
+                # scaler.step(optimizer)
+                # scaler.update()
 
                 running_loss += loss.item()
 
@@ -209,7 +217,7 @@ def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler
                 f"RotErr (deg): {avg_rot_error_deg:.2f}, "
                 f"TransErr: {avg_trans_error:.4f}"
             )
-            lr_scheduler.step(avg_val_loss)
+            lr_scheduler.step()
             with open(metrics_path, "a", encoding="utf-8") as f:
                 f.write(
                     f"{epoch}\t{avg_val_loss:.6f}\t{avg_rot_error_deg:.4f}\t{avg_trans_error:.6f}\n"
@@ -232,17 +240,18 @@ def train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler
 
 
 if __name__ == "__main__":
-    MAX_SEQ_LENGTH = 4
+    torch.manual_seed(42)
+    MAX_SEQ_LENGTH = 16
     dataset = ShortSeqTransformDataset(extracted_dir="../data/plains_data/", max_skip=3, seq_length=MAX_SEQ_LENGTH)
     total_size = len(dataset)
     train_size = int(0.95 * total_size)
     val_size = total_size - train_size
     train_dataset, val_dataset = random_split(dataset, [train_size, val_size])
 
-    train_dataloader = DataLoader(train_dataset, batch_size=16, shuffle=True, num_workers=8, pin_memory=True)
-    val_dataloader = DataLoader(val_dataset, batch_size=16, shuffle=False, num_workers=8, pin_memory=True)
+    train_dataloader = DataLoader(train_dataset, batch_size=8, shuffle=True, num_workers=8, pin_memory=True)
+    val_dataloader = DataLoader(val_dataset, batch_size=8, shuffle=False, num_workers=8, pin_memory=True)
 
-    model = EncoderTransformer(latent_channels=64, num_layers=6, nhead=8, dim_feedforward=2048, dropout=0.3, max_seq_len=MAX_SEQ_LENGTH)
+    model = EncoderTransformer(latent_channels=32, num_layers=3, nhead=4, max_seq_len=MAX_SEQ_LENGTH)
 
     # retrieve encoder parameters from autoencoder checkpoint
     autoencoder_checkpoint = torch.load("checkpoints_dual/autoencoder_dual_epoch_15.pth", map_location="cpu")
@@ -252,11 +261,14 @@ if __name__ == "__main__":
     model.load_state_dict(model_dict)
 
     schedule_config = {
-        1: 5,
+        1: 4,
+        11: 8,
+        16: 12,
+        21: 16,
         # 25: 3,
         # 40: 4,
     }
 
     scheduler = SequenceLengthScheduler(schedule_config, MAX_SEQ_LENGTH)
 
-    train_encoder_transformer(model, train_dataloader, val_dataloader, num_epochs=30, save_every=5)
+    train_encoder_transformer(model, train_dataloader, val_dataloader, scheduler, num_epochs=40, save_every=5)
